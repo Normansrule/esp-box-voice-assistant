@@ -626,6 +626,9 @@
 #define BUDDY_IMU_SHAKE_PEAKS           3
 #define BUDDY_IMU_SHAKE_WINDOW_MS       900
 
+/** Quiet time after a shake, so one shake is one reaction. */
+#define BUDDY_IMU_SHAKE_REFRACTORY_MS   2000
+
 /** Leaning further than this from the resting pose for half a second = picked up. */
 #define BUDDY_IMU_PICKUP_DEG            28.0f
 

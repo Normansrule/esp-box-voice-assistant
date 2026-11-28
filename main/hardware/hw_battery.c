@@ -3,7 +3,9 @@
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  *
- * STATUS: UNTESTED ON DEVICE. See hw_battery.h for the circuit and limits.
+ * STATUS: voltage sense VERIFIED ON DEVICE 2026-11-01 (BATT pin 1022 mV ->
+ * 4.10 V with a cell fitted). Smoothing and the latched low flag
+ * (buddy_battery_logic.c) are VERIFIED IN TEST only. See hw_battery.h.
  */
 
 #include <string.h>
@@ -15,7 +17,9 @@
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
+#include "buddy_battery_logic.h"
 #include "buddy_config.h"
 #include "hw_battery.h"
 #include "hw_sensors.h"
@@ -43,33 +47,16 @@ static adc_cali_handle_t         s_cali;
 static SemaphoreHandle_t         s_lock;
 
 /*
- * Resting open-circuit voltage against remaining charge for a typical
- * Li-ion 18650 cell. Real cells differ by a few percent; this is why the
- * number on screen carries a "~".
+ * One filter for the one battery. Readers on any task share it under s_lock,
+ * and the average advances by the time since the previous reading, so how
+ * often a screen asks does not change the answer.
  */
-static const struct { uint16_t mv; uint8_t percent; } s_curve[] = {
-    { 4200, 100 }, { 4100, 90 }, { 4000, 80 }, { 3920, 70 }, { 3850, 60 },
-    { 3790, 50 },  { 3750, 40 }, { 3710, 30 }, { 3670, 20 }, { 3610, 10 },
-    { 3500, 5 },   { 3300, 0 },
-};
+static buddy_battery_filter_t s_filter;
+static int64_t                s_last_read_us;
 
 uint8_t hw_battery_estimate_percent(uint16_t battery_mv)
 {
-    const size_t n = sizeof(s_curve) / sizeof(s_curve[0]);
-    if (battery_mv >= s_curve[0].mv) {
-        return 100;
-    }
-    if (battery_mv <= s_curve[n - 1].mv) {
-        return 0;
-    }
-    for (size_t i = 1; i < n; i++) {
-        if (battery_mv >= s_curve[i].mv) {
-            const int span_mv = s_curve[i - 1].mv - s_curve[i].mv;
-            const int span_pc = s_curve[i - 1].percent - s_curve[i].percent;
-            return (uint8_t)(s_curve[i].percent + ((battery_mv - s_curve[i].mv) * span_pc) / span_mv);
-        }
-    }
-    return 0;
+    return buddy_battery_percent_from_mv(battery_mv);
 }
 
 esp_err_t hw_battery_init(void)
@@ -140,20 +127,33 @@ hw_battery_reading_t hw_battery_read(void)
         sum_mv += mv;
         good++;
     }
-    if (s_lock != NULL) {
-        xSemaphoreGive(s_lock);
-    }
-    if (good == 0) {
-        return reading;
+
+    if (good > 0) {
+        reading.available = true;
+        reading.pin_mv = (uint16_t)(sum_mv / good);
+        reading.raw_battery_mv =
+            (uint16_t)(((uint32_t)reading.pin_mv * DIVIDER_NUMERATOR) / DIVIDER_DENOMINATOR);
+
+        const int64_t now_us = esp_timer_get_time();
+        const int64_t elapsed_us = (s_last_read_us == 0) ? 0 : (now_us - s_last_read_us);
+        s_last_read_us = now_us;
+        const uint32_t elapsed_ms = (elapsed_us <= 0) ? 0
+                                  : (elapsed_us > 3600LL * 1000000LL) ? 3600u * 1000u
+                                  : (uint32_t)(elapsed_us / 1000);
+
+        buddy_battery_state_t state;
+        buddy_battery_filter_update(&s_filter, reading.raw_battery_mv, elapsed_ms,
+                                    BUDDY_BATTERY_PRESENT_MV, BUDDY_BATTERY_LOW_MV, &state);
+        reading.cell_detected = state.cell_detected;
+        if (state.cell_detected) {
+            reading.battery_mv = state.smoothed_mv;
+            reading.percent_est = state.percent_est;
+            reading.low = state.low;
+        }
     }
 
-    reading.available = true;
-    reading.pin_mv = (uint16_t)(sum_mv / good);
-    reading.battery_mv = (uint16_t)(((uint32_t)reading.pin_mv * DIVIDER_NUMERATOR) / DIVIDER_DENOMINATOR);
-    reading.cell_detected = reading.battery_mv >= BUDDY_BATTERY_PRESENT_MV;
-    if (reading.cell_detected) {
-        reading.percent_est = hw_battery_estimate_percent(reading.battery_mv);
-        reading.low = reading.battery_mv < BUDDY_BATTERY_LOW_MV;
+    if (s_lock != NULL) {
+        xSemaphoreGive(s_lock);
     }
     return reading;
 }

@@ -160,7 +160,7 @@ def main():
     header = "step,ms,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps,tilt_x_deg,tilt_y_deg,temp_c\n"
     Path(str(base) + "_imu.csv").write_text(header + "".join(",".join(r) + "\n" for r in box.imu_rows),
                                             encoding="utf-8")
-    Path(str(base) + "_batt.csv").write_text("step,ms,pin_mv,battery_mv,percent_est\n" +
+    Path(str(base) + "_batt.csv").write_text("step,ms,pin_mv,battery_mv,percent_est,smoothed_mv\n" +
                                              "".join(",".join(r) + "\n" for r in box.batt_rows), encoding="utf-8")
     summary = {"port": args.port, "answers": box.answers, "imu_rows": len(box.imu_rows),
                "batt_rows": len(box.batt_rows), "multimeter_v": meter or None,

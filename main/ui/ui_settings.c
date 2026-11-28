@@ -103,7 +103,7 @@ static void open_text_entry(const char *title, const char *initial_text,
 /* ------------------------------------------------------------------------ */
 
 /**
- * @brief Create a full-screen white page with a header and a back button.
+ * @brief Create a full-screen page with an accent header and a back button.
  *
  * @param title      Text shown in the header.
  * @param on_back    Called when the back arrow is tapped.
@@ -139,12 +139,12 @@ static lv_obj_t *create_page(const char *title, lv_event_cb_t on_back, lv_obj_t 
 
     lv_obj_t *back_icon = lv_label_create(back);
     lv_label_set_text(back_icon, LV_SYMBOL_LEFT);
-    lv_obj_set_style_text_color(back_icon, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_text_color(back_icon, FACE_COLOR_ON_ACCENT, LV_PART_MAIN);
     lv_obj_center(back_icon);
 
     lv_obj_t *title_label = lv_label_create(header);
     lv_label_set_text(title_label, title);
-    lv_obj_set_style_text_color(title_label, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_text_color(title_label, FACE_COLOR_ON_ACCENT, LV_PART_MAIN);
     lv_obj_set_style_text_font(title_label, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_align(title_label, LV_ALIGN_CENTER, 0, 0);
 
