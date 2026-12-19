@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased · Pick the theme on the box
+
+- **Settings → Face → Theme**: choose Paper (day) or Ember (night) on the touchscreen. The choice is saved and used from the next start; picking a different theme offers "Later" or "Restart". The menuconfig theme is still the default until something is picked.
+- **"Eyes follow tilt" is remembered** across restarts (it used to switch itself back on).
+- Both live in their own one-byte NVS keys (`theme`, `gaze`) next to the settings blob, so the saved settings layout did not change and nothing had to be migrated. A factory reset clears them.
+- **Untested on device.** Host tests pass; the firmware build is checked by CI.
+
 ## Unreleased · Steadier battery, tested gestures
 
 - **Battery reading rides over speaker dips.** The voltage is now a ~30 s moving average (weighted by elapsed time, so a screen that polls often gets the same answer as one that polls rarely). A dip while the buddy talks barely moves the "~%"; a real discharge is followed within a couple of minutes. A cell put in, taken out or swapped for a charged one is believed at once.

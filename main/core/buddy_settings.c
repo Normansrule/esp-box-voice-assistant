@@ -774,3 +774,74 @@ esp_err_t buddy_settings_import_api_key_file(const char *path)
 
     return buddy_settings_save();
 }
+
+/* ------------------------------------------------------------------------ */
+/* Small display preferences                                                 */
+/* ------------------------------------------------------------------------ */
+
+/* NVS keys are at most 15 characters. Order matches buddy_pref_t. */
+static const char *const s_pref_keys[BUDDY_PREF_COUNT] = {
+    [BUDDY_PREF_THEME] = "theme",
+    [BUDDY_PREF_GAZE]  = "gaze",
+};
+
+uint8_t buddy_settings_get_pref(buddy_pref_t pref, uint8_t fallback, uint8_t limit)
+{
+    if ((unsigned)pref >= BUDDY_PREF_COUNT) {
+        return fallback;
+    }
+
+    nvs_handle_t nvs;
+    if (nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) {
+        return fallback;
+    }
+
+    uint8_t value = fallback;
+    const esp_err_t err = nvs_get_u8(nvs, s_pref_keys[pref], &value);
+    nvs_close(nvs);
+
+    if (err != ESP_OK || value >= limit) {
+        return fallback;
+    }
+    return value;
+}
+
+esp_err_t buddy_settings_set_pref(buddy_pref_t pref, uint8_t value)
+{
+    if ((unsigned)pref >= BUDDY_PREF_COUNT) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &nvs);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Cannot open NVS for %s: %s", s_pref_keys[pref], esp_err_to_name(err));
+        return err;
+    }
+
+    err = nvs_set_u8(nvs, s_pref_keys[pref], value);
+    if (err == ESP_OK) {
+        err = nvs_commit(nvs);
+    }
+    nvs_close(nvs);
+
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "Saved %s=%u", s_pref_keys[pref], (unsigned)value);
+    } else {
+        ESP_LOGE(TAG, "Saving %s failed: %s", s_pref_keys[pref], esp_err_to_name(err));
+    }
+    return err;
+}
+
+void buddy_settings_erase_prefs(void)
+{
+    nvs_handle_t nvs;
+    if (nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) {
+        return;
+    }
+    for (int i = 0; i < BUDDY_PREF_COUNT; i++) {
+        nvs_erase_key(nvs, s_pref_keys[i]);   /* ESP_ERR_NVS_NOT_FOUND is fine */
+    }
+    nvs_commit(nvs);
+    nvs_close(nvs);
+}

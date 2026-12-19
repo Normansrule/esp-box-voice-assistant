@@ -324,11 +324,57 @@ static void show_readout_toggled_cb(lv_event_t *event)
     ui_sensor_readout_set_visible(on);
 }
 
-/* Not saved: eyes follow the lean again after a restart. */
+/* Saved in its own NVS key, so it survives a restart (see BUDDY_PREF_GAZE). */
 static void follow_tilt_toggled_cb(lv_event_t *event)
 {
     lv_obj_t *toggle = lv_event_get_target(event);
-    buddy_motion_set_gaze_enabled(lv_obj_has_state(toggle, LV_STATE_CHECKED));
+    const bool on = lv_obj_has_state(toggle, LV_STATE_CHECKED);
+    buddy_motion_set_gaze_enabled(on);
+    buddy_settings_set_pref(BUDDY_PREF_GAZE, on ? 1 : 0);
+}
+
+/**
+ * @brief Theme changed. Every widget takes its colours when it is created, so
+ *        recolouring a live screen would mean rebuilding the face, the chips
+ *        and this page under the display lock, with the internal RAM that
+ *        needs. Saving it and offering a restart costs nothing and cannot
+ *        leave half the screen in the old colours.
+ */
+static void theme_restart_cb(lv_event_t *event)
+{
+    lv_obj_t *button_row = lv_event_get_target(event);
+    lv_obj_t *dialog = lv_obj_get_parent(button_row);
+
+    const char *pressed = lv_msgbox_get_active_btn_text(dialog);
+
+    if (pressed != NULL && strcmp(pressed, "Restart") == 0) {
+        esp_restart();
+    }
+    lv_msgbox_close(dialog);
+}
+
+static void theme_changed_cb(lv_event_t *event)
+{
+    lv_obj_t *dropdown = lv_event_get_target(event);
+    const uint16_t choice = lv_dropdown_get_selected(dropdown);
+    const face_theme_id_t theme = (choice == 1) ? FACE_THEME_EMBER : FACE_THEME_PAPER;
+
+    if (buddy_settings_set_pref(BUDDY_PREF_THEME, (uint8_t)theme) != ESP_OK) {
+        return;
+    }
+    if (theme == face_theme_get()) {
+        return;     /* Picked the one already showing: nothing to restart for. */
+    }
+
+    static const char *buttons[] = { "Later", "Restart", "" };
+
+    lv_obj_t *dialog = lv_msgbox_create(NULL, "Restart to recolour",
+                                        "The new colours are used from the next "
+                                        "start. Restart now?",
+                                        buttons, false);
+    lv_obj_center(dialog);
+    lv_obj_add_event_cb(lv_msgbox_get_btns(dialog), theme_restart_cb,
+                        LV_EVENT_VALUE_CHANGED, NULL);
 }
 
 static void idle_antics_toggled_cb(lv_event_t *event)
@@ -702,6 +748,7 @@ static void factory_reset_confirmed_cb(lv_event_t *event)
         ESP_LOGW(TAG, "Factory reset confirmed — restarting");
         buddy_settings_reset_to_defaults();
         buddy_settings_save();
+        buddy_settings_erase_prefs();
         esp_restart();
     }
 
@@ -1377,6 +1424,19 @@ static void build_main_page(void)
     create_section_heading(body, "FACE");
     add_slider_row(body, "Brightness", 10, 100, settings->screen_brightness,
                    brightness_changed_cb);
+    {
+        lv_obj_t *theme_row = create_row(body, "Theme");
+        lv_obj_t *theme_dropdown = lv_dropdown_create(theme_row);
+        lv_obj_set_width(theme_dropdown, 148);
+        lv_obj_align(theme_dropdown, LV_ALIGN_RIGHT_MID, 0, 0);
+        lv_dropdown_set_options(theme_dropdown, "Paper (day)\nEmber (night)");
+        /* The saved choice, which may be waiting for a restart to show. */
+        const uint8_t saved = buddy_settings_get_pref(BUDDY_PREF_THEME,
+                                                      (uint8_t)face_theme_get(),
+                                                      FACE_THEME_COUNT);
+        lv_dropdown_set_selected(theme_dropdown, (saved == FACE_THEME_EMBER) ? 1 : 0);
+        lv_obj_add_event_cb(theme_dropdown, theme_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    }
     add_switch_row(body, "Idle antics", settings->idle_antics_enabled, idle_antics_toggled_cb);
     add_switch_row(body, "React to touch", settings->touch_antics_enabled,
                    touch_antics_toggled_cb);
@@ -1420,7 +1480,7 @@ static void build_main_page(void)
         add_value_row(body, "Battery", value);
         create_note(body, "Voltage is measured; the percentage is an estimate. "
                        "Charging only shows on the dock's LEDs. "
-                       "Tilt follow resets to on after a restart.");
+                       "Tilt follow is remembered across restarts.");
     }
 
     /* --- Voice ----------------------------------------------------------- */
