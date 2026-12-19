@@ -261,9 +261,11 @@ static void command_battery(const char *argument)
         return;
     }
     begin_reply("battery", true);
-    printf(",\"pin_mv\":%u,\"battery_mv\":%u,\"cell_detected\":%s,\"percent_est\":%u,\"low\":%s"
-           ",\"note\":\"percent is estimated from voltage; charging is not visible to the ESP32\"",
-           (unsigned)b.pin_mv, (unsigned)b.battery_mv, b.cell_detected ? "true" : "false",
+    printf(",\"pin_mv\":%u,\"raw_mv\":%u,\"battery_mv\":%u,\"cell_detected\":%s,\"percent_est\":%u,\"low\":%s"
+           ",\"note\":\"battery_mv is a ~30 s average of raw_mv; percent is estimated from it; "
+           "charging is not visible to the ESP32\"",
+           (unsigned)b.pin_mv, (unsigned)b.raw_battery_mv, (unsigned)b.battery_mv,
+           b.cell_detected ? "true" : "false",
            (unsigned)b.percent_est, b.low ? "true" : "false");
     end_reply();
 }

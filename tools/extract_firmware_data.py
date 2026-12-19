@@ -262,8 +262,8 @@ def replies():
 
 
 def battery_curve():
-    """The voltage-to-percent table in main/hardware/hw_battery.c."""
-    src = read(MAIN / "hardware" / "hw_battery.c")
+    """The voltage-to-percent table in main/core/buddy_battery_logic.c."""
+    src = read(MAIN / "core" / "buddy_battery_logic.c")
     table = src.split("s_curve[] = {", 1)[1].split("};", 1)[0]
     return [[int(mv), int(pc)] for mv, pc in re.findall(r"\{\s*(\d+),\s*(\d+)\s*\}", table)]
 

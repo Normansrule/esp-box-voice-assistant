@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased · Steadier battery, tested gestures
+
+- **Battery reading rides over speaker dips.** The voltage is now a ~30 s moving average (weighted by elapsed time, so a screen that polls often gets the same answer as one that polls rarely). A dip while the buddy talks barely moves the "~%"; a real discharge is followed within a couple of minutes. A cell put in, taken out or swapped for a charged one is believed at once.
+- **The low-battery warning latches.** It sets when the average falls under 3.45 V and clears only once it is back above 3.60 V, so a reading hovering on the line no longer flickers between "low" and "fine" or re-arms the spoken warning.
+- The shown percentage moves in steps of 2 or more, so ADC noise on a boundary does not flicker 41-42-41.
+- `battery` in the serial console now reports `raw_mv` (this measurement) beside `battery_mv` (the average). The `BATT,...` log line gains a sixth column, `smoothed_mv`; column 4 is still the raw measurement, so battery-life logs stay comparable.
+- **Shake and pick-up detection moved to `core/buddy_gestures.c`** with host tests: a box at rest for ten simulated minutes makes no gestures; three quick jolts are one shake, with a 2 s quiet time; slow desk bumps, one long push and a reading chattering on the threshold are not shakes; pick-up and set-down need a held lean. A test also reproduces the old false shakes from the doubled accelerometer scale, which is why the at-rest check stays. A shake and a lean change in the same sample now both fire (before, one could be lost).
+- Re-zeroing the motion sensor (`motion zero`) clears the gesture history.
+- Settings page headers use the theme's on-accent colour instead of hard-coded white: 5.7:1 on Ember (was 3.3:1), unchanged on Paper.
+- **Untested on device.** Host tests pass (34,030 checks); the new and changed C files compile with -Wall -Werror (the new logic also with the ESP32-S3 compiler). A full `idf.py build` was not run for this change.
+
 ## Unreleased · More faces and a live status chip
 
 - **Six new expressions**: angry, laughing, crying, worried, grateful and embarrassed (55 in total). Jokes now get a laugh, "thank you" gets grateful, compliments get embarrassed. The online brain may use `[laughing]`, `[worried]` and `[grateful]` too.

@@ -35,6 +35,8 @@
 #include "audio_resampler.h"
 #include "audio_voice_hash.h"
 #include "buddy_api_key.h"
+#include "buddy_battery_logic.h"
+#include "buddy_gestures.h"
 #include "buddy_calculator.h"
 #include "buddy_config.h"
 #include "buddy_settings.h"
@@ -3239,6 +3241,349 @@ TEST(every_titled_group_has_at_least_one_english_phrase_to_show)
     }
 }
 
+
+/* ------------------------------------------------------------------------ */
+/* Battery: a steady reading from a jumpy voltage                            */
+/* ------------------------------------------------------------------------ */
+
+#define T_PRESENT_MV 2500
+#define T_LOW_MV     3450
+
+TEST(the_battery_curve_is_monotonic_and_bounded)
+{
+    CHECK(buddy_battery_percent_from_mv(4300) == 100);
+    CHECK(buddy_battery_percent_from_mv(4200) == 100);
+    CHECK(buddy_battery_percent_from_mv(3300) == 0);
+    CHECK(buddy_battery_percent_from_mv(0) == 0);
+    CHECK(buddy_battery_percent_from_mv(3790) == 50);
+    uint8_t previous = 0;
+    for (unsigned mv = 3000; mv <= 4400; mv += 5) {
+        const uint8_t pct = buddy_battery_percent_from_mv((uint16_t)mv);
+        CHECK_MSG(pct <= 100, "%u mV gave %u%%", mv, pct);
+        CHECK_MSG(pct >= previous, "curve went down at %u mV (%u < %u)", mv, pct, previous);
+        previous = pct;
+    }
+}
+
+TEST(no_cell_reports_nothing_rather_than_a_number)
+{
+    buddy_battery_filter_t f;
+    buddy_battery_state_t st;
+    buddy_battery_filter_reset(&f);
+
+    buddy_battery_filter_update(&f, 20, 0, T_PRESENT_MV, T_LOW_MV, &st);   /* empty holder */
+    CHECK(!st.cell_detected);
+    CHECK(st.smoothed_mv == 0 && st.percent_est == 0 && !st.low);
+
+    /* A cell appears: the first reading is taken as it is, no averaging with 0 V. */
+    buddy_battery_filter_update(&f, 4100, 10000, T_PRESENT_MV, T_LOW_MV, &st);
+    CHECK(st.cell_detected && st.restarted);
+    CHECK_MSG(st.smoothed_mv == 4100, "got %u", st.smoothed_mv);
+    CHECK_MSG(st.percent_est == 90, "got %u", st.percent_est);
+
+    /* Taken out again: back to nothing, and the old average is forgotten. */
+    buddy_battery_filter_update(&f, 500, 10000, T_PRESENT_MV, T_LOW_MV, &st);
+    CHECK(!st.cell_detected && st.smoothed_mv == 0);
+    CHECK(!f.primed);
+}
+
+TEST(a_speaker_dip_barely_moves_the_reading)
+{
+    buddy_battery_filter_t f;
+    buddy_battery_state_t st;
+    buddy_battery_filter_reset(&f);
+    buddy_battery_filter_update(&f, 3800, 0, T_PRESENT_MV, T_LOW_MV, &st);
+    const uint8_t before = st.percent_est;
+
+    /* Three seconds of a 150 mV sag while a sentence plays, read every 500 ms. */
+    for (int i = 0; i < 6; i++) {
+        buddy_battery_filter_update(&f, 3650, 500, T_PRESENT_MV, T_LOW_MV, &st);
+    }
+    CHECK_MSG(st.smoothed_mv >= 3780, "a 3 s dip pulled the average to %u mV", st.smoothed_mv);
+    CHECK_MSG(before - st.percent_est <= 4, "%% fell from %u to %u during one sentence",
+          before, st.percent_est);
+    CHECK(!st.low);
+}
+
+TEST(a_real_discharge_is_followed_within_minutes)
+{
+    buddy_battery_filter_t f;
+    buddy_battery_state_t st;
+    buddy_battery_filter_reset(&f);
+    buddy_battery_filter_update(&f, 3900, 0, T_PRESENT_MV, T_LOW_MV, &st);
+
+    /* The cell really is at 3700 now: after 3 minutes of 10 s readings the
+     * average must be within 10 mV of it. */
+    for (int i = 0; i < 18; i++) {
+        buddy_battery_filter_update(&f, 3700, 10000, T_PRESENT_MV, T_LOW_MV, &st);
+    }
+    CHECK_MSG(st.smoothed_mv <= 3710 && st.smoothed_mv >= 3700, "average stuck at %u mV", st.smoothed_mv);
+
+    /* It also never overshoots or stalls a few mV short over a long run. */
+    for (int i = 0; i < 400; i++) {
+        buddy_battery_filter_update(&f, 3700, 1000, T_PRESENT_MV, T_LOW_MV, &st);
+    }
+    CHECK_MSG(st.smoothed_mv == 3700, "settled at %u mV", st.smoothed_mv);
+}
+
+TEST(how_often_it_is_read_does_not_change_the_answer)
+{
+    buddy_battery_filter_t fast, slow;
+    buddy_battery_state_t a, b;
+    buddy_battery_filter_reset(&fast);
+    buddy_battery_filter_reset(&slow);
+    buddy_battery_filter_update(&fast, 4000, 0, T_PRESENT_MV, T_LOW_MV, &a);
+    buddy_battery_filter_update(&slow, 4000, 0, T_PRESENT_MV, T_LOW_MV, &b);
+
+    for (int i = 0; i < 600; i++) {   /* a screen polling every 100 ms for a minute */
+        buddy_battery_filter_update(&fast, 3800, 100, T_PRESENT_MV, T_LOW_MV, &a);
+    }
+    for (int i = 0; i < 6; i++) {     /* the motion task every 10 s */
+        buddy_battery_filter_update(&slow, 3800, 10000, T_PRESENT_MV, T_LOW_MV, &b);
+    }
+    const int diff = (int)a.smoothed_mv - (int)b.smoothed_mv;
+    CHECK_MSG(diff >= -15 && diff <= 15, "100 ms polling gave %u mV, 10 s gave %u mV",
+          a.smoothed_mv, b.smoothed_mv);
+
+    /* Back-to-back reads (0 ms apart) add no weight at all. */
+    const uint16_t held = a.smoothed_mv;
+    for (int i = 0; i < 50; i++) {
+        buddy_battery_filter_update(&fast, 3600, 0, T_PRESENT_MV, T_LOW_MV, &a);
+    }
+    CHECK(a.smoothed_mv == held);
+}
+
+TEST(the_low_warning_latches_and_needs_a_real_recovery)
+{
+    buddy_battery_filter_t f;
+    buddy_battery_state_t st;
+    buddy_battery_filter_reset(&f);
+    buddy_battery_filter_update(&f, 3480, 0, T_PRESENT_MV, T_LOW_MV, &st);
+    CHECK(!st.low);
+
+    /* One dipped reading under the line does not make it low. */
+    buddy_battery_filter_update(&f, 3400, 2000, T_PRESENT_MV, T_LOW_MV, &st);
+    CHECK_MSG(!st.low, "a single dip set low (avg %u mV)", st.smoothed_mv);
+
+    /* Staying under it does. */
+    int samples = 0;
+    while (!st.low && samples < 200) {
+        buddy_battery_filter_update(&f, 3420, 10000, T_PRESENT_MV, T_LOW_MV, &st);
+        samples++;
+    }
+    CHECK_MSG(st.low, "never went low");
+
+    /* Hovering just over the line (noise, the speaker stopping) keeps it low. */
+    for (int i = 0; i < 60; i++) {
+        buddy_battery_filter_update(&f, 3500, 10000, T_PRESENT_MV, T_LOW_MV, &st);
+    }
+    CHECK_MSG(st.low, "cleared at %u mV, inside the recovery band", st.smoothed_mv);
+
+    /* Climbing well clear (on charge) clears it. */
+    for (int i = 0; i < 60; i++) {
+        buddy_battery_filter_update(&f, 3700, 10000, T_PRESENT_MV, T_LOW_MV, &st);
+    }
+    CHECK_MSG(!st.low, "still low at %u mV", st.smoothed_mv);
+}
+
+TEST(a_swapped_cell_is_believed_at_once)
+{
+    buddy_battery_filter_t f;
+    buddy_battery_state_t st;
+    buddy_battery_filter_reset(&f);
+    buddy_battery_filter_update(&f, 3400, 0, T_PRESENT_MV, T_LOW_MV, &st);
+    CHECK(st.low);   /* a fresh start below the line is low straight away */
+
+    buddy_battery_filter_update(&f, 4150, 10000, T_PRESENT_MV, T_LOW_MV, &st);
+    CHECK(st.restarted && st.smoothed_mv == 4150 && !st.low);
+    CHECK(st.percent_est >= 90);
+}
+
+TEST(the_shown_percent_does_not_flicker_on_a_boundary)
+{
+    buddy_battery_filter_t f;
+    buddy_battery_state_t st;
+    buddy_battery_filter_reset(&f);
+    buddy_battery_filter_update(&f, 3770, 0, T_PRESENT_MV, T_LOW_MV, &st);
+    const uint8_t first = st.percent_est;
+    int changes = 0;
+    uint8_t last = first;
+    for (int i = 0; i < 200; i++) {
+        const uint16_t mv = (i & 1) ? 3772 : 3768;   /* +/- 2 mV of ADC noise */
+        buddy_battery_filter_update(&f, mv, 10000, T_PRESENT_MV, T_LOW_MV, &st);
+        if (st.percent_est != last) {
+            changes++;
+            last = st.percent_est;
+        }
+    }
+    CHECK_MSG(changes == 0, "the percentage changed %d times on noise", changes);
+    buddy_battery_filter_update(NULL, 4000, 10, T_PRESENT_MV, T_LOW_MV, &st);   /* survives NULL */
+    CHECK(!st.cell_detected);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Motion gestures                                                           */
+/* ------------------------------------------------------------------------ */
+
+static const buddy_gesture_config_t s_gesture_cfg = {
+    .shake_g = BUDDY_IMU_SHAKE_G,
+    .shake_peaks = BUDDY_IMU_SHAKE_PEAKS,
+    .shake_window_ms = BUDDY_IMU_SHAKE_WINDOW_MS,
+    .shake_refractory_ms = BUDDY_IMU_SHAKE_REFRACTORY_MS,
+    .pickup_deg = BUDDY_IMU_PICKUP_DEG,
+    .pickup_hold_samples = BUDDY_IMU_RATE_HZ / 2,
+    .setdown_hold_samples = BUDDY_IMU_RATE_HZ,
+};
+
+#define SAMPLE_MS (1000 / BUDDY_IMU_RATE_HZ)
+
+/* Feed `count` samples of a constant reading; returns every gesture seen. */
+static uint32_t feed_steady(buddy_gesture_state_t *s, int64_t *now_ms, int count,
+                            float ax, float ay, float az, float lean)
+{
+    uint32_t seen = 0;
+    const float a[3] = { ax, ay, az };
+    for (int i = 0; i < count; i++) {
+        seen |= buddy_gestures_feed(s, &s_gesture_cfg, a, lean, *now_ms);
+        *now_ms += SAMPLE_MS;
+    }
+    return seen;
+}
+
+/* One sharp jolt: two samples at `peak_g` along z, then back to rest. */
+static uint32_t feed_jolt(buddy_gesture_state_t *s, int64_t *now_ms, float peak_g)
+{
+    uint32_t seen = feed_steady(s, now_ms, 2, 0.0f, 0.0f, peak_g, 0.0f);
+    seen |= feed_steady(s, now_ms, 6, 0.0f, 0.0f, 1.0f, 0.0f);
+    return seen;
+}
+
+TEST(a_box_sitting_still_never_makes_a_gesture)
+{
+    buddy_gesture_state_t s;
+    buddy_gestures_reset(&s);
+    int64_t now = 1000;
+    uint32_t seen = 0;
+    /* Ten minutes on a tilted dock with a little sensor noise. */
+    for (int i = 0; i < 10 * 60 * BUDDY_IMU_RATE_HZ; i++) {
+        const float noise = ((i * 7919) % 21 - 10) / 1000.0f;   /* +/- 10 mg */
+        const float a[3] = { 0.34f + noise, 0.0f, 0.94f - noise };
+        seen |= buddy_gestures_feed(&s, &s_gesture_cfg, a, 2.0f + noise * 50.0f, now);
+        now += SAMPLE_MS;
+    }
+    CHECK_MSG(seen == 0, "gestures 0x%x from a box at rest", (unsigned)seen);
+}
+
+TEST(the_old_doubled_scale_is_caught_at_rest)
+{
+    CHECK(buddy_gestures_rest_scale_ok(1.00f));
+    CHECK(buddy_gestures_rest_scale_ok(0.97f));
+    CHECK_MSG(!buddy_gestures_rest_scale_ok(1.96f), "the icm42670 1.0.0 2x bug must be flagged");
+    CHECK(!buddy_gestures_rest_scale_ok(0.49f));
+
+    /* And with that 2x scale a box at rest DOES make shakes out of ordinary
+     * wobble (seen on device 2026-11-03: "Gesture: shake" every ~2.4 s on the
+     * desk). The detector cannot tell on its own, which is why the rest check
+     * logs a warning at boot. */
+    buddy_gesture_state_t s;
+    buddy_gestures_reset(&s);
+    int64_t now = 0;
+    const float doubled[3] = { 0.0f, 0.0f, 1.96f };
+    const float a_bit_less[3] = { 0.0f, 0.0f, 1.40f };
+    uint32_t seen = 0;
+    for (int i = 0; i < 100; i++) {
+        seen |= buddy_gestures_feed(&s, &s_gesture_cfg, (i % 4) ? doubled : a_bit_less, 0.0f, now);
+        now += SAMPLE_MS;
+    }
+    CHECK_MSG(seen & BUDDY_GESTURE_BIT(BUDDY_GESTURE_SHAKE),
+              "expected the doubled scale to reproduce the false shakes");
+}
+
+TEST(three_quick_jolts_are_one_shake)
+{
+    buddy_gesture_state_t s;
+    buddy_gestures_reset(&s);
+    int64_t now = 0;
+    uint32_t seen = feed_steady(&s, &now, 25, 0.0f, 0.0f, 1.0f, 0.0f);
+    seen |= feed_jolt(&s, &now, 2.2f);
+    seen |= feed_jolt(&s, &now, 2.2f);
+    CHECK_MSG(!(seen & BUDDY_GESTURE_BIT(BUDDY_GESTURE_SHAKE)), "two jolts already made a shake");
+    seen |= feed_jolt(&s, &now, 2.2f);
+    CHECK_MSG(seen & BUDDY_GESTURE_BIT(BUDDY_GESTURE_SHAKE), "three jolts in ~0.5 s were not a shake");
+
+    /* Keep shaking: the refractory pause makes it one reaction, not many. */
+    int shakes = 0;
+    const int64_t end = now + BUDDY_IMU_SHAKE_REFRACTORY_MS - 100;
+    while (now < end) {
+        if (feed_jolt(&s, &now, 2.2f) & BUDDY_GESTURE_BIT(BUDDY_GESTURE_SHAKE)) {
+            shakes++;
+        }
+    }
+    CHECK_MSG(shakes == 0, "%d extra shakes inside the refractory pause", shakes);
+}
+
+TEST(slow_bumps_and_one_long_jolt_are_not_a_shake)
+{
+    buddy_gesture_state_t s;
+    buddy_gestures_reset(&s);
+    int64_t now = 0;
+    uint32_t seen = 0;
+    /* A bump every second (someone typing hard on the desk). */
+    for (int i = 0; i < 10; i++) {
+        seen |= feed_jolt(&s, &now, 2.2f);
+        seen |= feed_steady(&s, &now, BUDDY_IMU_RATE_HZ - 8, 0.0f, 0.0f, 1.0f, 0.0f);
+    }
+    /* One long push that stays above the threshold for half a second. */
+    seen |= feed_steady(&s, &now, BUDDY_IMU_RATE_HZ / 2, 0.0f, 0.0f, 2.3f, 0.0f);
+    seen |= feed_steady(&s, &now, 10, 0.0f, 0.0f, 1.0f, 0.0f);
+    /* A noisy reading chattering right on the threshold (hysteresis). */
+    for (int i = 0; i < 40; i++) {
+        const float g = 1.0f + BUDDY_IMU_SHAKE_G + ((i & 1) ? 0.02f : -0.02f);
+        seen |= feed_steady(&s, &now, 1, 0.0f, 0.0f, g, 0.0f);
+    }
+    CHECK_MSG(!(seen & BUDDY_GESTURE_BIT(BUDDY_GESTURE_SHAKE)), "got a shake from slow bumps or chatter");
+}
+
+TEST(picking_up_and_setting_down_need_a_held_lean)
+{
+    buddy_gesture_state_t s;
+    buddy_gestures_reset(&s);
+    int64_t now = 0;
+    const float lifted = BUDDY_IMU_PICKUP_DEG + 10.0f;
+
+    /* A brief wobble past the line is not a pick-up. */
+    uint32_t seen = feed_steady(&s, &now, BUDDY_IMU_RATE_HZ / 4, 0.0f, 0.0f, 1.0f, lifted);
+    seen |= feed_steady(&s, &now, 5, 0.0f, 0.0f, 1.0f, 0.0f);
+    CHECK(seen == 0);
+
+    /* Held for half a second it is, exactly once. */
+    seen = feed_steady(&s, &now, BUDDY_IMU_RATE_HZ * 2, 0.0f, 0.0f, 1.0f, lifted);
+    CHECK_MSG(seen == BUDDY_GESTURE_BIT(BUDDY_GESTURE_PICKED_UP), "got 0x%x", (unsigned)seen);
+
+    /* Coming back only part way (still more than half the lean) is still held. */
+    seen = feed_steady(&s, &now, BUDDY_IMU_RATE_HZ * 3, 0.0f, 0.0f, 1.0f, BUDDY_IMU_PICKUP_DEG * 0.6f);
+    CHECK(seen == 0);
+
+    /* Back on the dock for a second: set down, once. */
+    seen = feed_steady(&s, &now, BUDDY_IMU_RATE_HZ * 3, 0.0f, 0.0f, 1.0f, 1.0f);
+    CHECK_MSG(seen == BUDDY_GESTURE_BIT(BUDDY_GESTURE_SET_DOWN), "got 0x%x", (unsigned)seen);
+}
+
+TEST(gesture_detection_survives_bad_input)
+{
+    buddy_gesture_state_t s;
+    buddy_gestures_reset(&s);
+    const float nan3[3] = { NAN, 0.0f, 1.0f };
+    const float ok[3] = { 0.0f, 0.0f, 1.0f };
+    CHECK(buddy_gestures_feed(&s, &s_gesture_cfg, nan3, 0.0f, 0) == 0);
+    CHECK(buddy_gestures_feed(&s, &s_gesture_cfg, ok, NAN, 20) == 0);
+    CHECK(buddy_gestures_feed(NULL, &s_gesture_cfg, ok, 0.0f, 40) == 0);
+    CHECK(buddy_gestures_feed(&s, NULL, ok, 0.0f, 40) == 0);
+    CHECK(buddy_gestures_feed(&s, &s_gesture_cfg, NULL, 0.0f, 40) == 0);
+    CHECK(strcmp(buddy_gesture_name(BUDDY_GESTURE_SHAKE), "shake") == 0);
+    CHECK(strcmp(buddy_gesture_name((buddy_gesture_t)99), "none") == 0);
+}
+
 int main(void)
 {
     printf("\nDesk Buddy — host tests\n");
@@ -3384,6 +3729,24 @@ int main(void)
     run_every_mood_the_model_is_offered_can_be_parsed();
     run_a_missing_or_broken_tag_never_loses_the_answer();
     run_mood_tag_parsing_survives_empty_and_null_input();
+
+    printf("\nBattery reading\n");
+    run_the_battery_curve_is_monotonic_and_bounded();
+    run_no_cell_reports_nothing_rather_than_a_number();
+    run_a_speaker_dip_barely_moves_the_reading();
+    run_a_real_discharge_is_followed_within_minutes();
+    run_how_often_it_is_read_does_not_change_the_answer();
+    run_the_low_warning_latches_and_needs_a_real_recovery();
+    run_a_swapped_cell_is_believed_at_once();
+    run_the_shown_percent_does_not_flicker_on_a_boundary();
+
+    printf("\nMotion gestures\n");
+    run_a_box_sitting_still_never_makes_a_gesture();
+    run_the_old_doubled_scale_is_caught_at_rest();
+    run_three_quick_jolts_are_one_shake();
+    run_slow_bumps_and_one_long_jolt_are_not_a_shake();
+    run_picking_up_and_setting_down_need_a_held_lean();
+    run_gesture_detection_survives_bad_input();
 
     printf("\n=======================\n");
     if (s_checks_failed == 0) {

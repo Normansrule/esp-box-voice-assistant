@@ -40,7 +40,7 @@ hw_battery: Battery sense on IO10 (ADC1 ch9), divider x4.01
 hw_imu: ICM-42607-P (WHO_AM_I 0x60) at 50 Hz
 hw_imu: Resting pose: gravity (...)
 motion: Motion: ICM-42607-P; battery sense on
-BATT,<ms>,<pin_mv>,<battery_mv>,<percent_est>
+BATT,<ms>,<pin_mv>,<battery_mv>,<percent_est>,<smoothed_mv>
 ```
 
 ## 3. Record the guided test (about 2 minutes)
@@ -88,7 +88,7 @@ status            includes "imu" and battery_mv / battery_pct_est
 motion            one reading
 motion stream 5   CSV lines at 10 Hz; "motion stop" ends it
 motion zero       treat the current pose as level
-battery           pin_mv, battery_mv, percent_est, low
+battery           pin_mv, raw_mv (this measurement), battery_mv (~30 s average), percent_est, low
 ```
 
 ## Known limits (by design of the hardware)

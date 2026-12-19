@@ -8,13 +8,13 @@
  * One small task samples the chip at BUDDY_IMU_RATE_HZ. Each sample is turned
  * into a lean relative to the pose the box was sitting in when it settled
  * (it lives on a tilted dock, so "level" is whatever it rests at), and fed to
- * two tiny detectors:
+ * two tiny detectors in core/buddy_gestures.c (host-tested):
  *
  *   shake      BUDDY_IMU_SHAKE_PEAKS jolts above BUDDY_IMU_SHAKE_G inside
- *              BUDDY_IMU_SHAKE_WINDOW_MS, then a refractory pause so one
- *              shake is one event.
+ *              BUDDY_IMU_SHAKE_WINDOW_MS, then BUDDY_IMU_SHAKE_REFRACTORY_MS
+ *              of quiet so one shake is one event.
  *   picked up  a lean beyond BUDDY_IMU_PICKUP_DEG held for half a second;
- *              "set down" when it comes back within half that.
+ *              "set down" when it comes back within half that for a second.
  *
  * The I2C bus is shared with the touch panel and both codecs. The legacy
  * driver serialises transactions, and at 50 Hz with a 12-byte read this task
@@ -36,6 +36,7 @@
 #include "icm42670.h"
 
 #include "buddy_config.h"
+#include "buddy_gestures.h"
 #include "hw_imu.h"
 
 static const char *TAG = "hw_imu";
@@ -171,15 +172,18 @@ static void imu_task(void *argument)
     const TickType_t period = pdMS_TO_TICKS(1000 / BUDDY_IMU_RATE_HZ);
     TickType_t wake = xTaskGetTickCount();
 
-    /* Shake detector state. */
-    int64_t peaks_us[8] = { 0 };
-    int     peak_count = 0;
-    bool    above = false;
-    int64_t refractory_until_us = 0;
-
-    /* Pick-up detector state. */
-    bool    lifted = false;
-    int     lean_samples = 0;
+    /* Shake and pick-up detectors (core/buddy_gestures.c, host-tested). */
+    static const buddy_gesture_config_t gesture_config = {
+        .shake_g = BUDDY_IMU_SHAKE_G,
+        .shake_peaks = BUDDY_IMU_SHAKE_PEAKS,
+        .shake_window_ms = BUDDY_IMU_SHAKE_WINDOW_MS,
+        .shake_refractory_ms = BUDDY_IMU_SHAKE_REFRACTORY_MS,
+        .pickup_deg = BUDDY_IMU_PICKUP_DEG,
+        .pickup_hold_samples = BUDDY_IMU_RATE_HZ / 2,
+        .setdown_hold_samples = BUDDY_IMU_RATE_HZ,
+    };
+    buddy_gesture_state_t gestures;
+    buddy_gestures_reset(&gestures);
 
     /* Settling: average the first half second for the resting pose. */
     float   settle_sum[3] = { 0 };
@@ -223,7 +227,7 @@ static void imu_task(void *argument)
                  * every gesture threshold will misfire, so say so loudly.
                  */
                 const float rest_g = n / (float)settle_count;
-                if (rest_g < 0.85f || rest_g > 1.15f) {
+                if (!buddy_gestures_rest_scale_ok(rest_g)) {
                     ESP_LOGW(TAG, "At rest the sensor reads %.2f g, not about 1 g: the "
                                   "accelerometer scale is wrong, gestures will misfire",
                              rest_g);
@@ -239,6 +243,7 @@ static void imu_task(void *argument)
                 }
                 memset(settle_sum, 0, sizeof(settle_sum));
                 settle_count = 0;
+                buddy_gestures_reset(&gestures);   /* old lean history is relative to the old pose */
                 s_zero_requested = false;
             }
         }
@@ -269,51 +274,16 @@ static void imu_task(void *argument)
             continue;   /* no gestures while learning the rest pose */
         }
 
-        /* --- Shake: count rising edges of |a| - 1 g above the threshold. --- */
-        const float jolt = fabsf(sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]) - 1.0f);
-        /*
-         * Hysteresis: a jolt only counts once the reading has dropped back
-         * below half the threshold. Without it, sensor noise sitting right at
-         * the threshold makes a burst of "rising edges" out of one bump.
-         */
-        const bool now_above = above ? (jolt > BUDDY_IMU_SHAKE_G * 0.5f)
-                                     : (jolt > BUDDY_IMU_SHAKE_G);
-        if (now_above && !above && now_us > refractory_until_us) {
-            if (peak_count < (int)(sizeof(peaks_us) / sizeof(peaks_us[0]))) {
-                peaks_us[peak_count++] = now_us;
-            }
-            /* Forget peaks that fell out of the window. */
-            int kept = 0;
-            for (int i = 0; i < peak_count; i++) {
-                if (now_us - peaks_us[i] <= (int64_t)BUDDY_IMU_SHAKE_WINDOW_MS * 1000) {
-                    peaks_us[kept++] = peaks_us[i];
-                }
-            }
-            peak_count = kept;
-            if (peak_count >= BUDDY_IMU_SHAKE_PEAKS) {
-                peak_count = 0;
-                refractory_until_us = now_us + 2000 * 1000;
-                emit(HW_IMU_GESTURE_SHAKE);
-            }
-        }
-        above = now_above;
-
-        /* --- Picked up / set down: a sustained lean, with hysteresis. --- */
         const float lean = sqrtf(tilt_x * tilt_x + tilt_y * tilt_y);
-        if (!lifted) {
-            lean_samples = (lean > BUDDY_IMU_PICKUP_DEG) ? lean_samples + 1 : 0;
-            if (lean_samples >= BUDDY_IMU_RATE_HZ / 2) {
-                lifted = true;
-                lean_samples = 0;
-                emit(HW_IMU_GESTURE_PICKED_UP);
-            }
-        } else {
-            lean_samples = (lean < BUDDY_IMU_PICKUP_DEG / 2) ? lean_samples + 1 : 0;
-            if (lean_samples >= BUDDY_IMU_RATE_HZ) {
-                lifted = false;
-                lean_samples = 0;
-                emit(HW_IMU_GESTURE_SET_DOWN);
-            }
+        const uint32_t fired = buddy_gestures_feed(&gestures, &gesture_config, g, lean, now_us / 1000);
+        if (fired & BUDDY_GESTURE_BIT(BUDDY_GESTURE_SHAKE)) {
+            emit(HW_IMU_GESTURE_SHAKE);
+        }
+        if (fired & BUDDY_GESTURE_BIT(BUDDY_GESTURE_PICKED_UP)) {
+            emit(HW_IMU_GESTURE_PICKED_UP);
+        }
+        if (fired & BUDDY_GESTURE_BIT(BUDDY_GESTURE_SET_DOWN)) {
+            emit(HW_IMU_GESTURE_SET_DOWN);
         }
     }
 }

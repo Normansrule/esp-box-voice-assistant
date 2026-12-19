@@ -45,9 +45,13 @@ typedef struct {
                                   (empty holder, dock switched off, or a cell
                                   drained past its protection cut-off)      */
     uint16_t pin_mv;         /*!< calibrated voltage at IO10                */
-    uint16_t battery_mv;     /*!< pin_mv x 4.01                             */
+    uint16_t raw_battery_mv; /*!< pin_mv x 4.01, this measurement only      */
+    uint16_t battery_mv;     /*!< smoothed over ~30 s (rides over speaker
+                                  dips); 0 when no cell is detected         */
     uint8_t  percent_est;    /*!< ESTIMATE; 0 when no cell is detected      */
-    bool     low;            /*!< below BUDDY_BATTERY_LOW_MV, cell detected */
+    bool     low;            /*!< smoothed voltage fell below
+                                  BUDDY_BATTERY_LOW_MV; stays set until it
+                                  climbs 150 mV above it (cell detected)    */
 } hw_battery_reading_t;
 
 /** Set up ADC1 channel 9 with calibration. Only meaningful with the SENSOR dock. */

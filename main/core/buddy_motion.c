@@ -83,8 +83,8 @@ static void check_battery(bool *warned)
     }
 
     /* One line per reading, for docs/HARDWARE_TESTS.md and the Connect app. */
-    printf("BATT,%lld,%u,%u,%u\n", (long long)(esp_timer_get_time() / 1000),
-           b.pin_mv, b.battery_mv, b.percent_est);
+    printf("BATT,%lld,%u,%u,%u,%u\n", (long long)(esp_timer_get_time() / 1000),
+           b.pin_mv, b.raw_battery_mv, b.percent_est, b.battery_mv);
 
     if (!b.cell_detected) {
         *warned = false;   /* nothing to warn about until a cell shows up */
@@ -96,8 +96,8 @@ static void check_battery(bool *warned)
         ui_screen_face_show_caption(UI_SPEECH_STATUS, text, 5000);
         ESP_LOGW(TAG, "%s", text);
         *warned = true;
-    } else if (b.battery_mv > BUDDY_BATTERY_LOW_MV + 150) {
-        *warned = false;   /* charged back up: warn again next time */
+    } else if (!b.low) {
+        *warned = false;   /* charged back up past the recovery band: warn again next time */
     }
 }
 
