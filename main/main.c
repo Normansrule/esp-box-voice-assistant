@@ -39,6 +39,7 @@
 #include "buddy_motion.h"
 #include "buddy_selftest.h"
 #include "buddy_settings.h"
+#include "face_theme.h"
 #include "buddy_timer.h"
 #include "hw_battery.h"
 #include "hw_buttons.h"
@@ -70,6 +71,15 @@ static void initialise_storage(void)
     ESP_ERROR_CHECK(err);
 
     ESP_ERROR_CHECK(buddy_settings_load());
+
+    /*
+     * The theme chosen in Settings, if any, overrides the menuconfig default.
+     * It must be set before the first widget is created: colours are read
+     * when a widget is styled, so changing it later only recolours new ones.
+     */
+    face_theme_set((face_theme_id_t)buddy_settings_get_pref(BUDDY_PREF_THEME,
+                                                            (uint8_t)face_theme_get(),
+                                                            FACE_THEME_COUNT));
 
     /* The SPIFFS image holds the chimes and the music. */
     bsp_spiffs_mount();
@@ -166,6 +176,8 @@ void app_main(void)
 
     /* --- 4. Face, then light --------------------------------------------- */
     ESP_ERROR_CHECK(ui_screen_face_create());
+    /* After the face exists: turning gaze off re-centres the eyes on it. */
+    buddy_motion_set_gaze_enabled(buddy_settings_get_pref(BUDDY_PREF_GAZE, 1, 2) != 0);
     buddy_motion_start();       /* Tilt, shake and battery, now there is a face. */
     log_memory_summary("face and motion");
 

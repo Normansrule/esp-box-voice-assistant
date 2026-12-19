@@ -232,6 +232,37 @@ bool buddy_settings_is_first_run(void);
 
 bool buddy_settings_has_wifi_credentials(void);
 
+/* ------------------------------------------------------------------------ */
+/* Small display preferences, kept outside the blob                          */
+/* ------------------------------------------------------------------------ */
+
+/*
+ * These live in their own one-byte NVS keys, next to the configuration blob
+ * rather than inside it. Adding them to buddy_settings_t would have meant a
+ * layout bump and a ninth migration struct for two bytes; a key that is
+ * missing simply reads back as the fallback.
+ */
+typedef enum {
+    BUDDY_PREF_THEME = 0,   /*!< face_theme_id_t: 0 Paper (day), 1 Ember (night) */
+    BUDDY_PREF_GAZE,        /*!< 1 = eyes follow tilt, 0 = eyes stay centred     */
+    BUDDY_PREF_COUNT,
+} buddy_pref_t;
+
+/**
+ * @brief Read a saved preference.
+ * @param fallback Returned when nothing is saved or the value is >= limit.
+ * @param limit    Values at or above this are treated as corrupt.
+ */
+uint8_t buddy_settings_get_pref(buddy_pref_t pref, uint8_t fallback, uint8_t limit);
+
+/** @brief Save a preference straight to NVS. */
+esp_err_t buddy_settings_set_pref(buddy_pref_t pref, uint8_t value);
+
+/** @brief Forget every saved preference (part of a factory reset). */
+void buddy_settings_erase_prefs(void);
+
+
+
 /**
  * @brief True when the cloud brain is switched on AND has an API key.
  */

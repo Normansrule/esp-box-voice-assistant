@@ -38,7 +38,7 @@ Source of truth: `main/face/face_theme.h`. The site's CSS variables copy the PAP
 | ON_ACCENT on accent | 5.7 | 5.7 | 4.2 (white on old red) |
 | Face shapes on background (graphics, 3:1 needed) | 3.8 | 6.1 | |
 
-Known gap: the settings header in `ui_settings.c` draws its title in hard-coded white. On Ember that is 3.3:1. It should use `FACE_COLOR_ON_ACCENT`; left for after the touch-crash work in that file lands.
+The settings header draws its title in `FACE_COLOR_ON_ACCENT`: 5.7:1 on Ember (it was hard-coded white, 3.3:1).
 
 ## Type
 
@@ -84,7 +84,7 @@ Every number above is a `#define` in `main/buddy_config.h` or `face_view.c`, and
 
 ## Choosing the theme on the device
 
-`idf.py menuconfig` → *Desk Buddy appearance* → *Screen theme*: Paper (default) or Ember. `face_theme_set()` exists for a future Settings row; it applies to screens built after the call.
+`idf.py menuconfig` → *Desk Buddy appearance* → *Screen theme* sets the default: Paper or Ember. On the box, Settings → Face → *Theme* overrides it; the choice is saved in NVS (key `theme`) and applied at the next start, because colours are read when a widget is created. `face_theme_set()` is called once in `app_main()`, before the first screen is built.
 
 ## Memory
 
