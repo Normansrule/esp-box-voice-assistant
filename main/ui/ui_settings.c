@@ -14,11 +14,14 @@
 #include <string.h>
 
 #include "esp_attr.h"
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_system.h"
 
 #include "audio_music.h"
 #include "buddy_api_key.h"
+#include "buddy_console.h"
 #include "buddy_config.h"
 #include "buddy_selftest.h"
 #include "buddy_motion.h"
@@ -29,10 +32,12 @@
 #include "hw_battery.h"
 #include "hw_display.h"
 #include "hw_imu.h"
+#include "hw_microphone.h"
 #include "hw_sensors.h"
 #include "hw_speaker.h"
 #include "net_wifi.h"
 #include "ui_calculator.h"
+#include "ui_readings_logic.h"
 #include "ui_sensor_readout.h"
 #include "ui_settings.h"
 #include "voice_wakeword.h"
@@ -61,6 +66,9 @@ static lv_obj_t *s_wifi_page;
 static lv_obj_t *s_text_entry_page;
 static lv_obj_t *s_examples_page;
 static lv_obj_t *s_expressions_page;
+static lv_obj_t *s_readings_page;
+static lv_timer_t *s_readings_timer;
+static lv_obj_t *s_readings_values[UI_READING_COUNT];
 
 /** Live handles for controls whose value other code may need to refresh. */
 static lv_obj_t *s_wifi_status_label;
@@ -95,6 +103,7 @@ static void wifi_status_timer_cb(lv_timer_t *timer);
 static void main_page_refresh_cb(lv_timer_t *timer);
 static void open_examples_page(void);
 static void open_expressions_page(void);
+static void create_note(lv_obj_t *body, const char *text);
 static void open_text_entry(const char *title, const char *initial_text,
                             bool hide_characters, uint32_t max_length,
                             text_entry_done_cb_t on_done);
@@ -617,6 +626,152 @@ static void stream_url_row_cb(lv_event_t *event)
     (void)event;
     open_text_entry("Music stream address", buddy_settings_get()->stream_url,
                     false, BUDDY_STREAM_URL_MAX_LEN - 1, stream_url_entered);
+}
+
+/* --- Live readings ------------------------------------------------------ */
+
+/*
+ * One page, refreshed every second, of what the firmware can measure right
+ * now. It reads only: nothing here starts a test, writes NVS or touches audio.
+ * Every value goes through ui_readings_logic.c, which says UNKNOWN (and why)
+ * rather than showing a zero that was never measured.
+ */
+static void gather_readings(ui_readings_input_t *in)
+{
+    memset(in, 0, sizeof(*in));
+
+    in->uptime_s     = (uint64_t)(esp_timer_get_time() / 1000000);
+    in->reset_reason = buddy_console_reset_reason_name(esp_reset_reason());
+
+    in->heap_known        = true;
+    in->internal_free     = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    in->internal_min_free = (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    in->internal_largest  = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    in->psram_total       = (uint32_t)heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+    in->psram_free        = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+
+    in->wifi_state = buddy_console_wifi_state_name(net_wifi_get_state());
+    in->ip         = net_wifi_is_connected() ? net_wifi_get_ip_address() : NULL;
+
+    in->voice_running = voice_wakeword_is_running();
+    const voice_wakeword_stats_t stats = voice_wakeword_get_stats();
+    in->wake_words     = stats.wake_words;
+    in->commands       = stats.commands;
+    in->timeouts       = stats.timeouts;
+    in->fetch_failures = stats.fetch_failures;
+    in->dropped_events = stats.dropped_events;
+
+    in->mic_muted = hw_microphone_is_muted();
+    in->mic_peak  = voice_recorder_get_live_peak();
+
+    in->imu_name = hw_imu_chip_name();
+    if (hw_imu_is_present()) {
+        const hw_imu_sample_t s = hw_imu_latest();
+        in->imu_valid = s.valid;
+        for (int i = 0; i < 3; i++) {
+            in->accel_g[i]  = s.accel_g[i];
+            in->gyro_dps[i] = s.gyro_dps[i];
+        }
+    }
+
+    const hw_battery_reading_t battery = hw_battery_read();
+    in->battery_available = battery.available;
+    in->cell_detected     = battery.cell_detected;
+    in->battery_mv        = battery.battery_mv;
+    in->battery_raw_mv    = battery.raw_battery_mv;
+    in->battery_pct_est   = battery.percent_est;
+    in->battery_low       = battery.low;
+
+    in->backlight_pct  = buddy_power_current_pct();
+    in->brightness_pct = buddy_settings_get()->screen_brightness;
+}
+
+static void readings_refresh_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    if (s_readings_page == NULL) {
+        return;
+    }
+
+    /* Static: the input struct and text are kept off the LVGL task's stack. */
+    static ui_readings_input_t in;
+    static char text[64];
+    gather_readings(&in);
+
+    for (int row = 0; row < UI_READING_COUNT; row++) {
+        if (s_readings_values[row] == NULL) {
+            continue;
+        }
+        const bool real = ui_readings_format(&in, (ui_reading_row_t)row, text, sizeof(text));
+        /* Only touch the label when the text changed: no redraw for nothing. */
+        if (strcmp(lv_label_get_text(s_readings_values[row]), text) != 0) {
+            lv_label_set_text(s_readings_values[row], text);
+        }
+        lv_obj_set_style_text_color(s_readings_values[row],
+                                    real ? FACE_COLOR_TEXT : FACE_COLOR_TEXT_MUTED,
+                                    LV_PART_MAIN);
+    }
+}
+
+static void close_readings_page(void)
+{
+    if (s_readings_timer != NULL) {
+        lv_timer_del(s_readings_timer);
+        s_readings_timer = NULL;
+    }
+    if (s_readings_page != NULL) {
+        lv_obj_del(s_readings_page);
+        s_readings_page = NULL;
+    }
+    memset(s_readings_values, 0, sizeof(s_readings_values));
+}
+
+static void readings_page_back_cb(lv_event_t *event)
+{
+    (void)event;
+    close_readings_page();
+}
+
+static void readings_row_cb(lv_event_t *event)
+{
+    (void)event;
+    if (s_readings_page != NULL) {
+        return;
+    }
+
+    lv_obj_t *body = NULL;
+    s_readings_page = create_page("Live readings", readings_page_back_cb, &body);
+    lv_obj_set_style_pad_row(body, 2, LV_PART_MAIN);
+
+    for (int row = 0; row < UI_READING_COUNT; row++) {
+        /* Compact two-line rows: label on top, value below, so long values fit. */
+        lv_obj_t *item = lv_obj_create(body);
+        lv_obj_remove_style_all(item);
+        lv_obj_set_size(item, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_clear_flag(item, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_style_bg_color(item, FACE_COLOR_SURFACE, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(item, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_radius(item, 8, LV_PART_MAIN);
+        lv_obj_set_style_pad_hor(item, 10, LV_PART_MAIN);
+        lv_obj_set_style_pad_ver(item, 4, LV_PART_MAIN);
+        lv_obj_set_flex_flow(item, LV_FLEX_FLOW_COLUMN);
+
+        lv_obj_t *label = lv_label_create(item);
+        lv_label_set_text(label, ui_readings_label((ui_reading_row_t)row));
+        lv_obj_set_style_text_color(label, FACE_COLOR_TEXT_MUTED, LV_PART_MAIN);
+
+        lv_obj_t *value = lv_label_create(item);
+        lv_label_set_text(value, "");
+        lv_obj_set_width(value, lv_pct(100));
+        lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_font(value, &lv_font_montserrat_16, LV_PART_MAIN);
+        s_readings_values[row] = value;
+    }
+    create_note(body, "Refreshes every second. UNKNOWN means the box cannot "
+                      "measure it right now, not that it is zero.");
+
+    readings_refresh_cb(NULL);
+    s_readings_timer = lv_timer_create(readings_refresh_cb, 1000, NULL);
 }
 
 /* --- Diagnostics -------------------------------------------------------- */
@@ -1650,6 +1805,15 @@ static void build_main_page(void)
     lv_obj_set_style_text_color(diagnostics_icon, FACE_COLOR_TEXT_MUTED, LV_PART_MAIN);
     lv_obj_align(diagnostics_icon, LV_ALIGN_RIGHT_MID, 0, 0);
 
+    lv_obj_t *readings_row = create_row(body, "Live readings");
+    lv_obj_add_flag(readings_row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(readings_row, readings_row_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *readings_icon = lv_label_create(readings_row);
+    lv_label_set_text(readings_icon, LV_SYMBOL_RIGHT);
+    lv_obj_set_style_text_color(readings_icon, FACE_COLOR_TEXT_MUTED, LV_PART_MAIN);
+    lv_obj_align(readings_icon, LV_ALIGN_RIGHT_MID, 0, 0);
+
     /* Next to Diagnostics, because "it stopped answering me" leads to both. */
     lv_obj_t *hearing_row = create_row(body, "Hearing");
     lv_obj_add_flag(hearing_row, LV_OBJ_FLAG_CLICKABLE);
@@ -1779,6 +1943,8 @@ void ui_settings_close(void)
         lv_timer_del(s_main_page_timer);
         s_main_page_timer = NULL;
     }
+    /* Same reason as the expressions page below: a sibling, not a child. */
+    close_readings_page();
     /*
      * The expressions page, which used to be left behind entirely.
      *
@@ -1825,5 +1991,6 @@ bool ui_settings_is_open(void)
            (s_wifi_page != NULL) ||
            (s_text_entry_page != NULL) ||
            (s_examples_page != NULL) ||
-           (s_expressions_page != NULL);
+           (s_expressions_page != NULL) ||
+           (s_readings_page != NULL);
 }

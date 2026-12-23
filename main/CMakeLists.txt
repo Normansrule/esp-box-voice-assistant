@@ -60,6 +60,7 @@ idf_component_register(
         "ui/ui_status_logic.c"
         "ui/ui_glance.c"
         "ui/ui_glance_logic.c"
+        "ui/ui_readings_logic.c"
         "ui/font_glance_clock.c"
         "ui/font_glance_value.c"
         "ui/ui_settings.c"

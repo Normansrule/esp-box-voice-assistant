@@ -104,7 +104,7 @@ static void reply_error(const char *command, const char *error)
 /* The commands                                                              */
 /* ------------------------------------------------------------------------ */
 
-static const char *wifi_state_name(net_wifi_state_t state)
+const char *buddy_console_wifi_state_name(net_wifi_state_t state)
 {
     switch (state) {
     case NET_WIFI_IDLE:       return "idle";
@@ -126,7 +126,7 @@ static const char *brain_mode_name(buddy_brain_mode_t mode)
     }
 }
 
-static const char *reset_reason_name(esp_reset_reason_t reason)
+const char *buddy_console_reset_reason_name(esp_reset_reason_t reason)
 {
     switch (reason) {
     case ESP_RST_POWERON:   return "power-on";
@@ -157,7 +157,7 @@ static void command_status(const char *argument)
     print_json_string(BUDDY_FIRMWARE_VERSION);
     printf(",\"uptime_s\":%lld", (long long)(esp_timer_get_time() / 1000000));
     printf(",\"reset_reason\":");
-    print_json_string(reset_reason_name(esp_reset_reason()));
+    print_json_string(buddy_console_reset_reason_name(esp_reset_reason()));
     printf(",\"heap_internal\":%u,\"heap_internal_min\":%u,\"heap_psram\":%u",
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
            (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
@@ -165,7 +165,7 @@ static void command_status(const char *argument)
 
     /* The SSID and password stay on the box; the state and address are enough. */
     printf(",\"wifi\":");
-    print_json_string(wifi_state_name(net_wifi_get_state()));
+    print_json_string(buddy_console_wifi_state_name(net_wifi_get_state()));
     if (net_wifi_is_connected()) {
         printf(",\"ip\":");
         print_json_string(net_wifi_get_ip_address());

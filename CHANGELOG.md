@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased · Live readings page
+
+- **Settings → Live readings**: one page, refreshed every second, of what the box can measure right now: uptime, last reset reason, internal RAM (free and lowest since boot), PSRAM, Wi-Fi and address, wake words / commands / misses heard since boot, audio faults (front-end frames missing, speech events lost), live mic level or "muted (switch)", motion chip, accelerometer and gyro axes, battery (smoothed voltage, estimated %, LOW flag, or "no cell"), and the backlight (shows when auto-dim has lowered it).
+- Anything the box cannot measure says **UNKNOWN** and why (no dock, no chip, speech not running), never a zero. Unknown rows are greyed.
+- New counters in `voice_wakeword_get_stats()` feed the voice and audio rows. Read-only: the page starts no tests and writes nothing.
+- Wording is in `ui/ui_readings_logic.c` with host tests.
+- **Untested on device.**
+
 ## Unreleased · Auto-dim
 
 - **The screen dims when nobody is using the box.** Settings → Face → *Auto-dim*: *After 2 min* (default) drops to a third of your brightness after 2 minutes and to 10 % after 10; *Saver* does the same after 30 s and 3 min; *Never* turns it off. It never goes fully dark, and the wake word keeps working on a dim screen.

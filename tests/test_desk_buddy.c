@@ -56,6 +56,7 @@
 #include "voice_speech_parts.h"
 #include "ui_status_logic.h"
 #include "ui_glance_logic.h"
+#include "ui_readings_logic.h"
 
 /* ------------------------------------------------------------------------ */
 /* A very small test harness                                                 */
@@ -3660,6 +3661,145 @@ TEST(dimming_fades_but_waking_is_instant)
     CHECK(buddy_dim_step_pct(250, 100) == 100);
 }
 
+/* ------------------------------------------------------------------------ */
+/* Live readings page                                                        */
+/* ------------------------------------------------------------------------ */
+
+static ui_readings_input_t full_readings(void)
+{
+    ui_readings_input_t in;
+    memset(&in, 0, sizeof(in));
+    in.uptime_s = 3725;
+    in.reset_reason = "power-on";
+    in.heap_known = true;
+    in.internal_free = 54170;
+    in.internal_min_free = 52875;
+    in.psram_total = 8u * 1024u * 1024u;
+    in.psram_free = 3u * 1024u * 1024u;
+    in.wifi_state = "connected";
+    in.ip = "192.168.1.40";
+    in.voice_running = true;
+    in.wake_words = 4; in.commands = 3; in.timeouts = 1;
+    in.mic_peak = 16384;
+    in.imu_name = "ICM-42607-P";
+    in.imu_valid = true;
+    in.accel_g[2] = 0.98f;
+    in.battery_available = true;
+    in.cell_detected = true;
+    in.battery_mv = 4105; in.battery_raw_mv = 4090; in.battery_pct_est = 89;
+    in.backlight_pct = 30; in.brightness_pct = 90;
+    return in;
+}
+
+static bool reading_is(const ui_readings_input_t *in, ui_reading_row_t row,
+                       const char *expected, bool expected_real)
+{
+    char text[64];
+    const bool real = ui_readings_format(in, row, text, sizeof(text));
+    if (real != expected_real || strcmp(text, expected) != 0) {
+        printf("    row %d: got \"%s\" (%s)\n", (int)row, text, real ? "real" : "unknown");
+        return false;
+    }
+    return true;
+}
+
+TEST(readings_show_real_values_in_plain_words)
+{
+    const ui_readings_input_t in = full_readings();
+    CHECK(reading_is(&in, UI_READING_UPTIME, "1 h 02 min", true));
+    CHECK(reading_is(&in, UI_READING_RESET, "power-on", true));
+    CHECK(reading_is(&in, UI_READING_INTERNAL_RAM, "52.9 KB free, low 51.6 KB", true));
+    CHECK(reading_is(&in, UI_READING_PSRAM, "3.0 MB free of 8.0 MB", true));
+    CHECK(reading_is(&in, UI_READING_WIFI, "connected, 192.168.1.40", true));
+    CHECK(reading_is(&in, UI_READING_VOICE, "4 wake, 3 cmd, 1 miss", true));
+    CHECK(reading_is(&in, UI_READING_AUDIO, "0 no-frame, 0 lost events", true));
+    CHECK(reading_is(&in, UI_READING_MIC, "50% of full scale", true));
+    CHECK(reading_is(&in, UI_READING_MOTION_CHIP, "ICM-42607-P", true));
+    CHECK(reading_is(&in, UI_READING_ACCEL, "+0.00 +0.00 +0.98", true));
+    CHECK(reading_is(&in, UI_READING_GYRO, "+0 +0 +0", true));
+    CHECK(reading_is(&in, UI_READING_BATTERY, "4.10 V, ~89% est", true));
+    CHECK(reading_is(&in, UI_READING_BACKLIGHT, "30% (dimmed from 90%)", true));
+}
+
+TEST(readings_say_unknown_instead_of_inventing_zero)
+{
+    ui_readings_input_t in;
+    memset(&in, 0, sizeof(in));
+    CHECK(reading_is(&in, UI_READING_RESET, "UNKNOWN", false));
+    CHECK(reading_is(&in, UI_READING_INTERNAL_RAM, "UNKNOWN", false));
+    CHECK(reading_is(&in, UI_READING_WIFI, "UNKNOWN", false));
+    CHECK(reading_is(&in, UI_READING_VOICE, "UNKNOWN (speech not running)", false));
+    CHECK(reading_is(&in, UI_READING_MIC, "UNKNOWN (speech not running)", false));
+    CHECK(reading_is(&in, UI_READING_MOTION_CHIP, "UNKNOWN (no chip answered)", false));
+    CHECK(reading_is(&in, UI_READING_ACCEL, "UNKNOWN (no chip)", false));
+    CHECK(reading_is(&in, UI_READING_BATTERY, "UNKNOWN (needs sensor dock)", false));
+    CHECK(reading_is(&in, UI_READING_BACKLIGHT, "UNKNOWN", false));
+
+    in = full_readings();
+    in.psram_total = 0;
+    CHECK(reading_is(&in, UI_READING_PSRAM, "UNKNOWN (none found)", false));
+    in.reset_reason = "unknown";
+    CHECK(reading_is(&in, UI_READING_RESET, "UNKNOWN", false));
+    in.imu_name = "absent";
+    CHECK(reading_is(&in, UI_READING_GYRO, "UNKNOWN (no chip)", false));
+    in = full_readings();
+    in.imu_valid = false;
+    CHECK(reading_is(&in, UI_READING_ACCEL, "UNKNOWN (no sample yet)", false));
+    in.imu_valid = true;
+    in.gyro_dps[1] = NAN;
+    CHECK(reading_is(&in, UI_READING_GYRO, "UNKNOWN (no sample yet)", false));
+    in.imu_name = "unknown";
+    CHECK(reading_is(&in, UI_READING_MOTION_CHIP, "unknown", false));
+}
+
+TEST(readings_cover_battery_mute_and_wifi_edge_cases)
+{
+    ui_readings_input_t in = full_readings();
+    in.cell_detected = false;
+    in.battery_raw_mv = 20;
+    CHECK(reading_is(&in, UI_READING_BATTERY, "no cell (reads 0.02 V)", true));
+    in = full_readings();
+    in.battery_low = true;
+    in.battery_mv = 3400; in.battery_pct_est = 9;
+    CHECK(reading_is(&in, UI_READING_BATTERY, "3.40 V, ~9% est, LOW", true));
+    in.mic_muted = true;
+    in.voice_running = false;
+    CHECK(reading_is(&in, UI_READING_MIC, "muted (switch)", true));
+    in.ip = "";
+    in.wifi_state = "failed";
+    CHECK(reading_is(&in, UI_READING_WIFI, "failed", true));
+    in.backlight_pct = 90;
+    CHECK(reading_is(&in, UI_READING_BACKLIGHT, "90%", true));
+    in.mic_muted = false; in.voice_running = true; in.mic_peak = 65535;
+    CHECK(reading_is(&in, UI_READING_MIC, "100% of full scale", true));
+}
+
+TEST(readings_formatting_helpers_and_bad_input)
+{
+    char t[32];
+    ui_readings_format_bytes(0, t, sizeof(t));          CHECK(strcmp(t, "0 B") == 0);
+    ui_readings_format_bytes(1023, t, sizeof(t));       CHECK(strcmp(t, "1023 B") == 0);
+    ui_readings_format_bytes(1024, t, sizeof(t));       CHECK(strcmp(t, "1.0 KB") == 0);
+    ui_readings_format_bytes(1048575, t, sizeof(t));    CHECK(strcmp(t, "1.0 MB") == 0);
+    ui_readings_format_bytes(UINT32_MAX, t, sizeof(t)); CHECK(strcmp(t, "4096.0 MB") == 0);
+    ui_readings_format_duration(0, t, sizeof(t));       CHECK(strcmp(t, "0 s") == 0);
+    ui_readings_format_duration(59, t, sizeof(t));      CHECK(strcmp(t, "59 s") == 0);
+    ui_readings_format_duration(723, t, sizeof(t));     CHECK(strcmp(t, "12 min 03 s") == 0);
+    ui_readings_format_duration(90061, t, sizeof(t));   CHECK(strcmp(t, "1 d 01 h") == 0);
+
+    const ui_readings_input_t in = full_readings();
+    char tiny[4];
+    ui_readings_format(&in, UI_READING_WIFI, tiny, sizeof(tiny));
+    CHECK(strlen(tiny) == 3);
+    CHECK(!ui_readings_format(NULL, UI_READING_WIFI, t, sizeof(t)));
+    CHECK(!ui_readings_format(&in, UI_READING_COUNT, t, sizeof(t)));
+    CHECK(!ui_readings_format(&in, UI_READING_WIFI, NULL, 10));
+    for (int row = 0; row < UI_READING_COUNT; row++) {
+        CHECK(ui_readings_label((ui_reading_row_t)row)[0] != '\0');
+    }
+    CHECK(strcmp(ui_readings_label(UI_READING_COUNT), "") == 0);
+}
+
 int main(void)
 {
     printf("\nDesk Buddy — host tests\n");
@@ -3831,6 +3971,12 @@ int main(void)
     run_a_low_battery_turns_normal_into_saver();
     run_a_dim_screen_never_goes_black_or_brighter();
     run_dimming_fades_but_waking_is_instant();
+
+    printf("\nLive readings page\n");
+    run_readings_show_real_values_in_plain_words();
+    run_readings_say_unknown_instead_of_inventing_zero();
+    run_readings_cover_battery_mute_and_wifi_edge_cases();
+    run_readings_formatting_helpers_and_bad_input();
 
     printf("\n=======================\n");
     if (s_checks_failed == 0) {
