@@ -245,6 +245,7 @@ bool buddy_settings_has_wifi_credentials(void);
 typedef enum {
     BUDDY_PREF_THEME = 0,   /*!< face_theme_id_t: 0 Paper (day), 1 Ember (night) */
     BUDDY_PREF_GAZE,        /*!< 1 = eyes follow tilt, 0 = eyes stay centred     */
+    BUDDY_PREF_DIM,         /*!< buddy_dim_profile_t: 0 off, 1 normal, 2 saver   */
     BUDDY_PREF_COUNT,
 } buddy_pref_t;
 

@@ -22,6 +22,7 @@
 #include "buddy_config.h"
 #include "buddy_selftest.h"
 #include "buddy_motion.h"
+#include "buddy_power.h"
 #include "buddy_settings.h"
 #include "face_animator.h"
 #include "face_theme.h"
@@ -351,6 +352,12 @@ static void theme_restart_cb(lv_event_t *event)
         esp_restart();
     }
     lv_msgbox_close(dialog);
+}
+
+static void dim_changed_cb(lv_event_t *event)
+{
+    lv_obj_t *dropdown = lv_event_get_target(event);
+    buddy_power_set_profile((buddy_dim_profile_t)lv_dropdown_get_selected(dropdown));
 }
 
 static void theme_changed_cb(lv_event_t *event)
@@ -1436,6 +1443,18 @@ static void build_main_page(void)
                                                       FACE_THEME_COUNT);
         lv_dropdown_set_selected(theme_dropdown, (saved == FACE_THEME_EMBER) ? 1 : 0);
         lv_obj_add_event_cb(theme_dropdown, theme_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    }
+    {
+        /* Option order must match buddy_dim_profile_t. */
+        lv_obj_t *dim_row = create_row(body, "Auto-dim");
+        lv_obj_t *dim_dropdown = lv_dropdown_create(dim_row);
+        lv_obj_set_width(dim_dropdown, 148);
+        lv_obj_align(dim_dropdown, LV_ALIGN_RIGHT_MID, 0, 0);
+        lv_dropdown_set_options(dim_dropdown, "Never\nAfter 2 min\nSaver (30 s)");
+        lv_dropdown_set_selected(dim_dropdown, (uint16_t)buddy_power_get_profile());
+        lv_obj_add_event_cb(dim_dropdown, dim_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
+        create_note(body, "Dims when nobody touches or talks to it. "
+                       "Low battery switches to Saver. Still listens.");
     }
     add_switch_row(body, "Idle antics", settings->idle_antics_enabled, idle_antics_toggled_cb);
     add_switch_row(body, "React to touch", settings->touch_antics_enabled,

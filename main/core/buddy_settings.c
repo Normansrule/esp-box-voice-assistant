@@ -783,6 +783,7 @@ esp_err_t buddy_settings_import_api_key_file(const char *path)
 static const char *const s_pref_keys[BUDDY_PREF_COUNT] = {
     [BUDDY_PREF_THEME] = "theme",
     [BUDDY_PREF_GAZE]  = "gaze",
+    [BUDDY_PREF_DIM]   = "dim",
 };
 
 uint8_t buddy_settings_get_pref(buddy_pref_t pref, uint8_t fallback, uint8_t limit)

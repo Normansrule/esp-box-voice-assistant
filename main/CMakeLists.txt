@@ -20,6 +20,8 @@ idf_component_register(
         "core/buddy_motion.c"
         "core/buddy_gestures.c"
         "core/buddy_battery_logic.c"
+        "core/buddy_power_logic.c"
+        "core/buddy_power.c"
 
         # Talking to the hardware
         "hardware/hw_display.c"
