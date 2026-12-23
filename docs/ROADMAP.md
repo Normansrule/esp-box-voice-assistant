@@ -16,7 +16,7 @@ Nothing moves to "verified on device" without serial logs or measurements commit
 | 4 Portable UX | Deeper sleep (light sleep with wake word off), battery-life measurements | PLANNED |
 | 4 Portable UX | IMU at 50 Hz, rest-pose zeroing, tilt gaze, shake, pick-up/set-down | IN FIRMWARE, UNTESTED ON DEVICE |
 | 4 Portable UX | Double-tap, sensitivity settings, false-trigger tuning from logs | PLANNED |
-| 4 Portable UX | Developer screen: heap/PSRAM, audio drops, reset reason, IMU ID, power; UNKNOWN when unavailable | PLANNED |
+| 4 Portable UX | Developer screen (Settings → Live readings): heap/PSRAM, audio faults, recognition counts, reset reason, IMU ID/axes, battery, backlight; UNKNOWN when unavailable | IN FIRMWARE, VERIFIED IN TEST, UNTESTED ON DEVICE |
 | 5 Optional AI | Consent screen before any audio leaves the device; visible cloud indicator | PLANNED |
 | 5 Optional AI | Move from a device-held OpenAI key to a user-owned backend so no service secret lives in flash | PLANNED |
 | 6 Release | CI: firmware build, host tests, data/site freshness, Pages | in `.github/workflows/` |

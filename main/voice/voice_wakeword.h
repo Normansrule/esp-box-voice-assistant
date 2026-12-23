@@ -173,6 +173,18 @@ uint16_t voice_wakeword_get_phrase_count(void);
  */
 void voice_wakeword_cancel_listening(void);
 
+/** Running totals since boot, for the Live readings page. Never reset. */
+typedef struct {
+    uint32_t wake_words;      /*!< "Hi E.S.P." heard                            */
+    uint32_t commands;        /*!< an offline phrase matched                    */
+    uint32_t timeouts;        /*!< listening window closed with no (sure) match */
+    uint32_t fetch_failures;  /*!< audio front end returned no frame            */
+    uint32_t dropped_events;  /*!< event queue was full; an event was lost      */
+} voice_wakeword_stats_t;
+
+/** @brief A copy of the counters. Any task. */
+voice_wakeword_stats_t voice_wakeword_get_stats(void);
+
 #ifdef __cplusplus
 }
 #endif

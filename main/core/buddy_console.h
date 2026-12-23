@@ -42,6 +42,8 @@
 #pragma once
 
 #include "esp_err.h"
+#include "esp_system.h"
+#include "net_wifi.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -58,6 +60,12 @@ extern "C" {
  * the USB-Serial-JTAG port.
  */
 esp_err_t buddy_console_start(void);
+
+/** @brief "power-on", "panic", "brownout"... ("unknown" when unrecognised). */
+const char *buddy_console_reset_reason_name(esp_reset_reason_t reason);
+
+/** @brief "idle", "connecting", "connected", "failed" ("unknown" otherwise). */
+const char *buddy_console_wifi_state_name(net_wifi_state_t state);
 
 #ifdef __cplusplus
 }

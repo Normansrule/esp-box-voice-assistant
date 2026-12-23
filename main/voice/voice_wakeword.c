@@ -106,8 +106,29 @@ static bool s_started;
 /* Publishing events                                                         */
 /* ------------------------------------------------------------------------ */
 
+/* Written only by the detect task, read anywhere: 32-bit stores are atomic here. */
+static volatile voice_wakeword_stats_t s_stats;
+
+voice_wakeword_stats_t voice_wakeword_get_stats(void)
+{
+    voice_wakeword_stats_t copy;
+    copy.wake_words     = s_stats.wake_words;
+    copy.commands       = s_stats.commands;
+    copy.timeouts       = s_stats.timeouts;
+    copy.fetch_failures = s_stats.fetch_failures;
+    copy.dropped_events = s_stats.dropped_events;
+    return copy;
+}
+
 static void publish_event(voice_event_type_t type, voice_action_t action, const char *phrase)
 {
+    switch (type) {
+    case VOICE_EVENT_WAKE_WORD:       s_stats.wake_words++; break;
+    case VOICE_EVENT_COMMAND_MATCHED: s_stats.commands++;   break;
+    case VOICE_EVENT_LISTEN_TIMEOUT:  s_stats.timeouts++;   break;
+    default: break;
+    }
+
     const voice_event_t event = {
         .type = type,
         .action = action,
@@ -117,6 +138,7 @@ static void publish_event(voice_event_type_t type, voice_action_t action, const 
     if (s_event_queue != NULL) {
         /* Never block the detect task: a dropped event beats a deaf buddy. */
         if (xQueueSend(s_event_queue, &event, 0) != pdTRUE) {
+            s_stats.dropped_events++;
             ESP_LOGW(TAG, "Event queue full, dropped event %d", (int)type);
         }
     }
@@ -215,6 +237,7 @@ static void audio_detect_task(void *argument)
     while (true) {
         afe_fetch_result_t *result = s_afe_interface->fetch(afe_data);
         if (result == NULL || result->ret_value == ESP_FAIL) {
+            s_stats.fetch_failures++;
             continue;
         }
 
