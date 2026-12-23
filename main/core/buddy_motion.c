@@ -20,6 +20,7 @@
 
 #include "buddy_config.h"
 #include "buddy_motion.h"
+#include "buddy_power.h"
 #include "face_emotions.h"
 #include "hw_battery.h"
 #include "hw_imu.h"
@@ -65,6 +66,10 @@ static void handle_gestures(void)
     const uint32_t pending = s_pending;
     s_pending = 0;
 
+    if (pending != 0) {
+        buddy_power_note_activity();   /* picked up or shaken: wake the screen */
+    }
+
     if (pending & (1u << HW_IMU_GESTURE_SHAKE)) {
         ui_screen_face_flash_emotion(FACE_EMOTION_DIZZY, 1800);
         ui_screen_face_show_caption(UI_SPEECH_FROM_BUDDY, "Whoa! Everything is spinning.", 2200);
@@ -85,6 +90,8 @@ static void check_battery(bool *warned)
     /* One line per reading, for docs/HARDWARE_TESTS.md and the Connect app. */
     printf("BATT,%lld,%u,%u,%u,%u\n", (long long)(esp_timer_get_time() / 1000),
            b.pin_mv, b.raw_battery_mv, b.percent_est, b.battery_mv);
+
+    buddy_power_set_battery_low(b.cell_detected && b.low);
 
     if (!b.cell_detected) {
         *warned = false;   /* nothing to warn about until a cell shows up */

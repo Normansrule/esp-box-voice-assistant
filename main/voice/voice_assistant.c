@@ -17,6 +17,7 @@
 #include "audio_music.h"
 #include "audio_prompts.h"
 #include "audio_voice.h"
+#include "buddy_power.h"
 #include "buddy_presence.h"
 #include "buddy_timer.h"
 #include "buddy_config.h"
@@ -283,6 +284,7 @@ bool voice_assistant_deliver_reply(const voice_reply_t *reply)
 static void handle_wake_word(void)
 {
     ESP_LOGI(TAG, "Waking up");
+    buddy_power_note_activity();
 
     duck_music();
 
@@ -840,6 +842,9 @@ bool voice_assistant_handle_typed_command(voice_action_t action, const char *phr
  */
 static void someone_arrived(void)
 {
+    /* Light the screen for whoever just sat down, whatever else is going on. */
+    buddy_power_note_activity();
+
     /*
      * Never interrupt something already happening. Mid-conversation the buddy
      * is listening for an answer, and mid-playback it is either speaking or

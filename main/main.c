@@ -37,6 +37,7 @@
 #include "buddy_config.h"
 #include "buddy_console.h"
 #include "buddy_motion.h"
+#include "buddy_power.h"
 #include "buddy_selftest.h"
 #include "buddy_settings.h"
 #include "face_theme.h"
@@ -178,6 +179,7 @@ void app_main(void)
     ESP_ERROR_CHECK(ui_screen_face_create());
     /* After the face exists: turning gaze off re-centres the eyes on it. */
     buddy_motion_set_gaze_enabled(buddy_settings_get_pref(BUDDY_PREF_GAZE, 1, 2) != 0);
+    buddy_power_start();        /* Not fatal: without it the screen just stays bright. */
     buddy_motion_start();       /* Tilt, shake and battery, now there is a face. */
     log_memory_summary("face and motion");
 

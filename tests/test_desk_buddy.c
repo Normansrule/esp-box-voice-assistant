@@ -37,6 +37,7 @@
 #include "buddy_api_key.h"
 #include "buddy_battery_logic.h"
 #include "buddy_gestures.h"
+#include "buddy_power_logic.h"
 #include "buddy_calculator.h"
 #include "buddy_config.h"
 #include "buddy_settings.h"
@@ -3584,6 +3585,81 @@ TEST(gesture_detection_survives_bad_input)
     CHECK(strcmp(buddy_gesture_name((buddy_gesture_t)99), "none") == 0);
 }
 
+/* ------------------------------------------------------------------------ */
+/* Auto-dim                                                                  */
+/* ------------------------------------------------------------------------ */
+
+TEST(an_active_box_stays_at_the_chosen_brightness)
+{
+    for (int p = 0; p < BUDDY_DIM_PROFILE_COUNT; p++) {
+        CHECK(buddy_dim_target_pct((buddy_dim_profile_t)p, 90, 0, false) == 90);
+        CHECK(buddy_dim_target_pct((buddy_dim_profile_t)p, 90, 29999, false) == 90);
+        CHECK(buddy_dim_target_pct((buddy_dim_profile_t)p, 90, 0, true) == 90);
+    }
+}
+
+TEST(normal_dims_to_a_third_then_the_floor)
+{
+    CHECK(buddy_dim_target_pct(BUDDY_DIM_NORMAL, 90, BUDDY_DIM_NORMAL_STEP1_MS - 1, false) == 90);
+    CHECK(buddy_dim_target_pct(BUDDY_DIM_NORMAL, 90, BUDDY_DIM_NORMAL_STEP1_MS, false) == 30);
+    CHECK(buddy_dim_target_pct(BUDDY_DIM_NORMAL, 90, BUDDY_DIM_NORMAL_STEP2_MS - 1, false) == 30);
+    CHECK(buddy_dim_target_pct(BUDDY_DIM_NORMAL, 90, BUDDY_DIM_NORMAL_STEP2_MS, false) == BUDDY_DIM_FLOOR_PCT);
+    CHECK(buddy_dim_target_pct(BUDDY_DIM_NORMAL, 90, UINT32_MAX, false) == BUDDY_DIM_FLOOR_PCT);
+}
+
+TEST(saver_dims_sooner_and_off_never_dims)
+{
+    CHECK(buddy_dim_target_pct(BUDDY_DIM_SAVER, 60, BUDDY_DIM_SAVER_STEP1_MS, false) == 20);
+    CHECK(buddy_dim_target_pct(BUDDY_DIM_SAVER, 60, BUDDY_DIM_SAVER_STEP2_MS, false) == BUDDY_DIM_FLOOR_PCT);
+    CHECK(buddy_dim_target_pct(BUDDY_DIM_OFF, 60, UINT32_MAX, false) == 60);
+    CHECK(buddy_dim_target_pct(BUDDY_DIM_OFF, 60, UINT32_MAX, true) == 60);
+}
+
+TEST(a_low_battery_turns_normal_into_saver)
+{
+    CHECK(buddy_dim_effective_profile(BUDDY_DIM_NORMAL, true) == BUDDY_DIM_SAVER);
+    CHECK(buddy_dim_effective_profile(BUDDY_DIM_NORMAL, false) == BUDDY_DIM_NORMAL);
+    CHECK(buddy_dim_effective_profile(BUDDY_DIM_OFF, true) == BUDDY_DIM_OFF);
+    CHECK(buddy_dim_target_pct(BUDDY_DIM_NORMAL, 90, BUDDY_DIM_SAVER_STEP1_MS, true) == 30);
+    CHECK(buddy_dim_target_pct(BUDDY_DIM_NORMAL, 90, BUDDY_DIM_SAVER_STEP1_MS, false) == 90);
+}
+
+TEST(a_dim_screen_never_goes_black_or_brighter)
+{
+    /* A user who already picked a dim screen is never made brighter by "dimming". */
+    for (unsigned user = 0; user <= 120; user++) {
+        for (int p = 0; p < BUDDY_DIM_PROFILE_COUNT; p++) {
+            for (uint32_t idle = 0; idle <= 20u * 60u * 1000u; idle += 15000u) {
+                const uint8_t t = buddy_dim_target_pct((buddy_dim_profile_t)p, (uint8_t)user,
+                                                       idle, (idle / 15000u) % 2 == 0);
+                const unsigned full = (user < 10) ? 10 : (user > 100) ? 100 : user;
+                CHECK_MSG(t >= BUDDY_DIM_FLOOR_PCT && t <= full,
+                          "profile %d user %u idle %lu -> %u", p, user, (unsigned long)idle, t);
+            }
+        }
+    }
+    /* Corrupt saved profile behaves like Normal. */
+    CHECK(buddy_dim_target_pct((buddy_dim_profile_t)7, 90, BUDDY_DIM_NORMAL_STEP1_MS, false) == 30);
+}
+
+TEST(dimming_fades_but_waking_is_instant)
+{
+    uint8_t pct = 90;
+    int ticks = 0;
+    while (pct != BUDDY_DIM_FLOOR_PCT && ticks < 100) {
+        const uint8_t next = buddy_dim_step_pct(pct, BUDDY_DIM_FLOOR_PCT);
+        CHECK(next < pct && pct - next <= BUDDY_DIM_FADE_STEP_PCT);
+        pct = next;
+        ticks++;
+    }
+    CHECK(pct == BUDDY_DIM_FLOOR_PCT);
+    CHECK(ticks == 8);
+    CHECK(buddy_dim_step_pct(10, 90) == 90);
+    CHECK(buddy_dim_step_pct(35, 30) == 30);
+    CHECK(buddy_dim_step_pct(0, 0) == BUDDY_DIM_FLOOR_PCT);
+    CHECK(buddy_dim_step_pct(250, 100) == 100);
+}
+
 int main(void)
 {
     printf("\nDesk Buddy — host tests\n");
@@ -3747,6 +3823,14 @@ int main(void)
     run_slow_bumps_and_one_long_jolt_are_not_a_shake();
     run_picking_up_and_setting_down_need_a_held_lean();
     run_gesture_detection_survives_bad_input();
+
+    printf("\nAuto-dim\n");
+    run_an_active_box_stays_at_the_chosen_brightness();
+    run_normal_dims_to_a_third_then_the_floor();
+    run_saver_dims_sooner_and_off_never_dims();
+    run_a_low_battery_turns_normal_into_saver();
+    run_a_dim_screen_never_goes_black_or_brighter();
+    run_dimming_fades_but_waking_is_instant();
 
     printf("\n=======================\n");
     if (s_checks_failed == 0) {

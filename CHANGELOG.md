@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased · Auto-dim
+
+- **The screen dims when nobody is using the box.** Settings → Face → *Auto-dim*: *After 2 min* (default) drops to a third of your brightness after 2 minutes and to 10 % after 10; *Saver* does the same after 30 s and 3 min; *Never* turns it off. It never goes fully dark, and the wake word keeps working on a dim screen.
+- A touch, the wake word, a shake or pick-up, somebody walking up (radar), or the buddy talking or listening brings full brightness back at once. Dimming fades down over a few seconds.
+- A latched low battery switches *After 2 min* to *Saver* until the cell recovers.
+- Each change is logged (`power: Backlight -> 30% (idle 120 s, profile 1)`), so a battery-life run can show what the screen was doing.
+- The decisions are in `core/buddy_power_logic.c` with host tests. Saved as the one-byte NVS key `dim`.
+- **Untested on device.**
+
 ## Unreleased · Pick the theme on the box
 
 - **Settings → Face → Theme**: choose Paper (day) or Ember (night) on the touchscreen. The choice is saved and used from the next start; picking a different theme offers "Later" or "Restart". The menuconfig theme is still the default until something is picked.
