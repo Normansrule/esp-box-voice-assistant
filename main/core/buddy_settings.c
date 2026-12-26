@@ -784,6 +784,10 @@ static const char *const s_pref_keys[BUDDY_PREF_COUNT] = {
     [BUDDY_PREF_THEME] = "theme",
     [BUDDY_PREF_GAZE]  = "gaze",
     [BUDDY_PREF_DIM]   = "dim",
+    [BUDDY_PREF_ALARM_ON]     = "alarm_on",
+    [BUDDY_PREF_ALARM_HOUR]   = "alarm_h",
+    [BUDDY_PREF_ALARM_MINUTE] = "alarm_m",
+    [BUDDY_PREF_ALARM_DAYS]   = "alarm_d",
 };
 
 uint8_t buddy_settings_get_pref(buddy_pref_t pref, uint8_t fallback, uint8_t limit)

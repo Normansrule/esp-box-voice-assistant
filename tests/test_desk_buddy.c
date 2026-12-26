@@ -38,6 +38,7 @@
 #include "buddy_battery_logic.h"
 #include "buddy_gestures.h"
 #include "buddy_power_logic.h"
+#include "buddy_alarm_logic.h"
 #include "buddy_calculator.h"
 #include "buddy_config.h"
 #include "buddy_settings.h"
@@ -3800,6 +3801,130 @@ TEST(readings_formatting_helpers_and_bad_input)
     CHECK(strcmp(ui_readings_label(UI_READING_COUNT), "") == 0);
 }
 
+/* ------------------------------------------------------------------------ */
+/* The alarm                                                                 */
+/* ------------------------------------------------------------------------ */
+
+static buddy_alarm_now_t at(int wday, int hour, int minute)
+{
+    const buddy_alarm_now_t now = { .wday = wday, .hour = hour, .minute = minute, .yday = 100 + wday };
+    return now;
+}
+
+TEST(a_weekday_alarm_rings_once_on_weekdays_only)
+{
+    const buddy_alarm_t alarm = { .enabled = true, .hour = 7, .minute = 30, .days = BUDDY_ALARM_WEEKDAYS };
+    int32_t last = -1;
+    int rings = 0;
+    /* A whole week, checked every minute, twice per minute like the 2 s timer would. */
+    for (int wday = 0; wday < 7; wday++) {
+        for (int minute = 0; minute < 1440; minute++) {
+            for (int twice = 0; twice < 2; twice++) {
+                buddy_alarm_now_t now = at(wday, minute / 60, minute % 60);
+                if (buddy_alarm_due(&alarm, &now, &last)) {
+                    rings++;
+                    CHECK(wday >= 1 && wday <= 5);
+                    CHECK(now.hour == 7 && now.minute == 30);
+                }
+            }
+        }
+    }
+    CHECK(rings == 5);
+}
+
+TEST(an_alarm_that_is_off_or_broken_never_rings)
+{
+    buddy_alarm_t alarm = { .enabled = false, .hour = 7, .minute = 0, .days = BUDDY_ALARM_EVERY_DAY };
+    buddy_alarm_now_t now = at(3, 7, 0);
+    int32_t last = -1;
+    CHECK(!buddy_alarm_due(&alarm, &now, &last));
+    CHECK(buddy_alarm_minutes_until(&alarm, &now) == -1);
+    alarm.enabled = true;
+    alarm.hour = 24;
+    CHECK(!buddy_alarm_is_valid(&alarm));
+    CHECK(!buddy_alarm_due(&alarm, &now, &last));
+    alarm.hour = 7;
+    alarm.days = 0x80;
+    CHECK(!buddy_alarm_due(&alarm, &now, &last));
+    alarm.days = BUDDY_ALARM_EVERY_DAY;
+    now.wday = 9;
+    CHECK(!buddy_alarm_due(&alarm, &now, &last));
+    CHECK(!buddy_alarm_due(NULL, &now, &last));
+    CHECK(!buddy_alarm_due(&alarm, NULL, &last));
+    now = at(3, 7, 0);
+    CHECK(buddy_alarm_due(&alarm, &now, NULL));   /* no memory: still answers */
+}
+
+TEST(the_same_minute_rings_again_the_next_day)
+{
+    const buddy_alarm_t alarm = { .enabled = true, .hour = 6, .minute = 0, .days = BUDDY_ALARM_EVERY_DAY };
+    int32_t last = -1;
+    buddy_alarm_now_t monday = at(1, 6, 0);
+    buddy_alarm_now_t tuesday = at(2, 6, 0);
+    CHECK(buddy_alarm_due(&alarm, &monday, &last));
+    CHECK(!buddy_alarm_due(&alarm, &monday, &last));
+    CHECK(buddy_alarm_due(&alarm, &tuesday, &last));
+}
+
+TEST(minutes_until_the_next_ring)
+{
+    buddy_alarm_t alarm = { .enabled = true, .hour = 7, .minute = 0, .days = BUDDY_ALARM_WEEKDAYS };
+    buddy_alarm_now_t now = at(1, 6, 30);                       /* Monday 6:30 */
+    CHECK(buddy_alarm_minutes_until(&alarm, &now) == 30);
+    now = at(1, 7, 0);
+    CHECK(buddy_alarm_minutes_until(&alarm, &now) == 0);
+    now = at(5, 7, 1);                                          /* Friday 7:01 -> Monday */
+    CHECK(buddy_alarm_minutes_until(&alarm, &now) == 3 * 1440 - 1);
+    alarm.days = BUDDY_ALARM_ONCE;
+    now = at(4, 23, 0);                                         /* once, past today -> tomorrow */
+    CHECK(buddy_alarm_minutes_until(&alarm, &now) == 8 * 60);
+    alarm.days = BUDDY_ALARM_DAY(3);                            /* Wednesdays, asked Wednesday 7:01 */
+    now = at(3, 7, 1);
+    CHECK(buddy_alarm_minutes_until(&alarm, &now) == 7 * 1440 - 1);
+}
+
+TEST(alarm_words_for_the_screen)
+{
+    char t[40];
+    buddy_alarm_describe_days(BUDDY_ALARM_ONCE, t, sizeof(t));      CHECK(strcmp(t, "Once") == 0);
+    buddy_alarm_describe_days(BUDDY_ALARM_EVERY_DAY, t, sizeof(t)); CHECK(strcmp(t, "Every day") == 0);
+    buddy_alarm_describe_days(BUDDY_ALARM_WEEKDAYS, t, sizeof(t));  CHECK(strcmp(t, "Weekdays") == 0);
+    buddy_alarm_describe_days(BUDDY_ALARM_WEEKENDS, t, sizeof(t));  CHECK(strcmp(t, "Weekends") == 0);
+    buddy_alarm_describe_days(BUDDY_ALARM_DAY(1) | BUDDY_ALARM_DAY(3) | BUDDY_ALARM_DAY(0), t, sizeof(t));
+    CHECK(strcmp(t, "Mon Wed Sun") == 0);
+    char tiny[6];
+    buddy_alarm_describe_days(0x7E, tiny, sizeof(tiny));
+    CHECK(strlen(tiny) < sizeof(tiny));
+    buddy_alarm_describe_wait(-1, t, sizeof(t));   CHECK(strcmp(t, "off") == 0);
+    buddy_alarm_describe_wait(0, t, sizeof(t));    CHECK(strcmp(t, "now") == 0);
+    buddy_alarm_describe_wait(12, t, sizeof(t));   CHECK(strcmp(t, "in 12 min") == 0);
+    buddy_alarm_describe_wait(425, t, sizeof(t));  CHECK(strcmp(t, "in 7 h 05 min") == 0);
+    buddy_alarm_describe_wait(3000, t, sizeof(t)); CHECK(strcmp(t, "in 2 d 2 h") == 0);
+}
+
+TEST(alarm_console_text_is_read_carefully)
+{
+    buddy_alarm_t a = { .enabled = false, .hour = 1, .minute = 2, .days = BUDDY_ALARM_WEEKENDS };
+    CHECK(buddy_alarm_parse("7:30", &a));
+    CHECK(a.enabled && a.hour == 7 && a.minute == 30 && a.days == BUDDY_ALARM_WEEKENDS);
+    CHECK(buddy_alarm_parse("  06:45 weekdays", &a));
+    CHECK(a.hour == 6 && a.minute == 45 && a.days == BUDDY_ALARM_WEEKDAYS);
+    CHECK(buddy_alarm_parse("18:05 DAILY", &a) && a.days == BUDDY_ALARM_EVERY_DAY);
+    CHECK(buddy_alarm_parse("9:00 once\r\n", &a) && a.days == BUDDY_ALARM_ONCE);
+    CHECK(buddy_alarm_parse("off", &a) && !a.enabled && a.hour == 9);
+    CHECK(buddy_alarm_parse("On", &a) && a.enabled);
+
+    const buddy_alarm_t before = a;
+    const char *bad[] = { "", "24:00", "7:60", "7:5", "7", "7:30 tomorrow", "x7:30",
+                          "7:300", "07:30 weekdaysX", "this text is far too long for it" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        CHECK_MSG(!buddy_alarm_parse(bad[i], &a), "accepted \"%s\"", bad[i]);
+    }
+    CHECK(memcmp(&a, &before, sizeof(a)) == 0);
+    CHECK(!buddy_alarm_parse(NULL, &a));
+    CHECK(!buddy_alarm_parse("7:30", NULL));
+}
+
 int main(void)
 {
     printf("\nDesk Buddy — host tests\n");
@@ -3977,6 +4102,14 @@ int main(void)
     run_readings_say_unknown_instead_of_inventing_zero();
     run_readings_cover_battery_mute_and_wifi_edge_cases();
     run_readings_formatting_helpers_and_bad_input();
+
+    printf("\nThe alarm\n");
+    run_a_weekday_alarm_rings_once_on_weekdays_only();
+    run_an_alarm_that_is_off_or_broken_never_rings();
+    run_the_same_minute_rings_again_the_next_day();
+    run_minutes_until_the_next_ring();
+    run_alarm_words_for_the_screen();
+    run_alarm_console_text_is_read_carefully();
 
     printf("\n=======================\n");
     if (s_checks_failed == 0) {

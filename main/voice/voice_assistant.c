@@ -17,6 +17,7 @@
 #include "audio_music.h"
 #include "audio_prompts.h"
 #include "audio_voice.h"
+#include "buddy_alarm.h"
 #include "buddy_power.h"
 #include "buddy_presence.h"
 #include "buddy_timer.h"
@@ -123,6 +124,7 @@ bool voice_assistant_spend_request(void)
 typedef enum {
     ASSISTANT_JOB_TIMER_EXPIRED = 0,   /*!< The kitchen timer reached zero   */
     ASSISTANT_JOB_TYPED_COMMAND,       /*!< A phrase sent over the console   */
+    ASSISTANT_JOB_ALARM_RING,          /*!< One ring of the clock alarm      */
 } assistant_job_kind_t;
 
 typedef struct {
@@ -285,6 +287,7 @@ static void handle_wake_word(void)
 {
     ESP_LOGI(TAG, "Waking up");
     buddy_power_note_activity();
+    buddy_alarm_stop();         /* "Hi E.S.P." answers a ringing alarm */
 
     duck_music();
 
@@ -822,6 +825,44 @@ static void timer_expired(void)
     }
 }
 
+/**
+ * @brief One ring of the clock alarm. Runs on the worker task.
+ *
+ * A chime, then the buddy tells the time with the same offline clips as
+ * "what time is it", so an alarm costs no new recordings in the nearly full
+ * storage partition. The caption says how to stop it.
+ */
+static void ring_alarm(void)
+{
+    if (!buddy_alarm_is_ringing()) {
+        return;     /* stopped while this ring waited in the queue */
+    }
+    buddy_power_note_activity();
+    play_chime(AUDIO_PROMPT_WAKE);
+
+    const voice_event_t event = {
+        .type   = VOICE_EVENT_COMMAND_MATCHED,
+        .action = VOICE_ACTION_TELL_TIME,
+        .phrase = NULL,
+    };
+    handle_recognised_command(&event);
+
+    if (buddy_alarm_is_ringing()) {
+        ui_screen_face_show_caption(UI_SPEECH_STATUS, "Alarm! Tap or say Hi E.S.P. to stop.",
+                                    BUDDY_ALARM_RING_EVERY_S * 1000);
+    }
+}
+
+/** @brief Called by buddy_alarm on the esp_timer task: queue it, never block. */
+static void alarm_ring(void)
+{
+    const assistant_job_t job = { .kind = ASSISTANT_JOB_ALARM_RING };
+
+    if (s_job_queue == NULL || xQueueSend(s_job_queue, &job, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "Could not queue the alarm ring");
+    }
+}
+
 bool voice_assistant_handle_typed_command(voice_action_t action, const char *phrase)
 {
     const assistant_job_t job = {
@@ -1059,6 +1100,9 @@ static void assistant_worker_task(void *argument)
             case ASSISTANT_JOB_TIMER_EXPIRED:
                 announce_timer_expired();
                 break;
+            case ASSISTANT_JOB_ALARM_RING:
+                ring_alarm();
+                break;
             case ASSISTANT_JOB_TYPED_COMMAND: {
                 /*
                  * The same handler the microphone path uses, so a typed phrase
@@ -1111,6 +1155,7 @@ esp_err_t voice_assistant_start(void)
     /* The kitchen timer, and the radar that notices you arriving. */
     buddy_timer_init();
     buddy_timer_set_expired_callback(timer_expired);
+    buddy_alarm_start(alarm_ring);      /* Not fatal: without it, no alarm. */
     buddy_presence_start(someone_arrived);
 
     /* The cloud brain is started even without a key: it reports as unavailable

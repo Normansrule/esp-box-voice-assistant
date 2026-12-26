@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased · Alarm clock
+
+- **Settings → Sound → Alarm**: set a time on two thumb-sized rollers (24-hour), pick *Weekdays*, *Every day*, *Weekends* or *Once*, and switch it on. The page says when it will ring next ("Rings in 7 h 05 min"), or that it is waiting for the clock. *Test the sound* rings it straight away.
+- **When it rings**: a chime, then the buddy says the time with the same offline clips as "what time is it", so the alarm needs no new recordings in the nearly full storage partition. It rings every 30 s, up to 6 times (about three minutes), then gives up quietly.
+- **To stop it**: tap the screen anywhere, or say the wake word.
+- **It only rings with a clock set over Wi-Fi.** A box that started offline does not know the time, and an alarm guessed from that would be confidently wrong.
+- *Once* switches itself off after ringing. The alarm is saved in NVS (`alarm_on`, `alarm_h`, `alarm_m`, `alarm_d`) and survives a restart.
+- Serial console: `alarm`, `alarm 7:30 weekdays`, `alarm off`, `alarm ring`, `alarm stop`.
+- The schedule, the words and the console parser are in `core/buddy_alarm_logic.c` with host tests (a simulated week checked twice a minute rings exactly five times for a weekday alarm).
+- **Untested on device.**
+
 ## Unreleased · Live readings page
 
 - **Settings → Live readings**: one page, refreshed every second, of what the box can measure right now: uptime, last reset reason, internal RAM (free and lowest since boot), PSRAM, Wi-Fi and address, wake words / commands / misses heard since boot, audio faults (front-end frames missing, speech events lost), live mic level or "muted (switch)", motion chip, accelerometer and gyro axes, battery (smoothed voltage, estimated %, LOW flag, or "no cell"), and the backlight (shows when auto-dim has lowered it).

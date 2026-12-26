@@ -20,6 +20,7 @@
 #include "esp_system.h"
 
 #include "audio_music.h"
+#include "buddy_alarm.h"
 #include "buddy_api_key.h"
 #include "buddy_console.h"
 #include "buddy_config.h"
@@ -35,9 +36,11 @@
 #include "hw_microphone.h"
 #include "hw_sensors.h"
 #include "hw_speaker.h"
+#include "net_time.h"
 #include "net_wifi.h"
 #include "ui_calculator.h"
 #include "ui_readings_logic.h"
+#include "ui_status_logic.h"
 #include "ui_sensor_readout.h"
 #include "ui_settings.h"
 #include "voice_wakeword.h"
@@ -67,6 +70,13 @@ static lv_obj_t *s_text_entry_page;
 static lv_obj_t *s_examples_page;
 static lv_obj_t *s_expressions_page;
 static lv_obj_t *s_readings_page;
+static lv_obj_t *s_alarm_page;
+static lv_obj_t *s_alarm_row_value;      /* on the main page */
+static lv_obj_t *s_alarm_switch;
+static lv_obj_t *s_alarm_hour;
+static lv_obj_t *s_alarm_minute;
+static lv_obj_t *s_alarm_days;
+static lv_obj_t *s_alarm_next_label;
 static lv_timer_t *s_readings_timer;
 static lv_obj_t *s_readings_values[UI_READING_COUNT];
 
@@ -1460,6 +1470,191 @@ static lv_obj_t *add_value_row(lv_obj_t *body, const char *label, const char *va
     return value_label;
 }
 
+
+/* ------------------------------------------------------------------------ */
+/* The alarm page                                                            */
+/* ------------------------------------------------------------------------ */
+
+/* Dropdown order. A day set made with the console shows as "Custom". */
+static const uint8_t s_alarm_day_choices[] = {
+    BUDDY_ALARM_WEEKDAYS, BUDDY_ALARM_EVERY_DAY, BUDDY_ALARM_WEEKENDS, BUDDY_ALARM_ONCE,
+};
+#define ALARM_DAY_CHOICE_COUNT (sizeof(s_alarm_day_choices) / sizeof(s_alarm_day_choices[0]))
+
+/** @brief "7:00 · Weekdays" or "Off", for the main page row. */
+static void describe_alarm(char *out, size_t len)
+{
+    const buddy_alarm_t alarm = buddy_alarm_get();
+    if (!alarm.enabled) {
+        snprintf(out, len, "Off");
+        return;
+    }
+    char clock[8], days[32];
+    ui_status_format_clock(alarm.hour, alarm.minute, clock, sizeof(clock));
+    buddy_alarm_describe_days(alarm.days, days, sizeof(days));
+    snprintf(out, len, "%s %s", clock, days);
+}
+
+static void refresh_alarm_next(void)
+{
+    if (s_alarm_next_label == NULL) {
+        return;
+    }
+    char text[96];
+    if (!buddy_alarm_get().enabled) {
+        snprintf(text, sizeof(text), "The alarm is off.");
+    } else if (!net_time_is_synchronised()) {
+        snprintf(text, sizeof(text), "Waiting for the clock: it is set over Wi-Fi, "
+                                     "and the alarm cannot ring until it is.");
+    } else {
+        char wait[24];
+        buddy_alarm_describe_wait(buddy_alarm_minutes_until_next(), wait, sizeof(wait));
+        snprintf(text, sizeof(text), "Rings %s. Tap the screen or say the wake word to stop it.",
+                 wait);
+    }
+    lv_label_set_text(s_alarm_next_label, text);
+}
+
+/** @brief Read every control and save. Any control's change lands here. */
+static void alarm_control_changed_cb(lv_event_t *event)
+{
+    (void)event;
+    if (s_alarm_page == NULL) {
+        return;
+    }
+    buddy_alarm_t alarm = buddy_alarm_get();
+    alarm.enabled = lv_obj_has_state(s_alarm_switch, LV_STATE_CHECKED);
+    alarm.hour    = (uint8_t)lv_roller_get_selected(s_alarm_hour);
+    alarm.minute  = (uint8_t)lv_roller_get_selected(s_alarm_minute);
+    const uint16_t choice = lv_dropdown_get_selected(s_alarm_days);
+    if (choice < ALARM_DAY_CHOICE_COUNT) {
+        alarm.days = s_alarm_day_choices[choice];
+    }   /* else "Custom": keep the console's day set */
+    buddy_alarm_set(&alarm);
+    refresh_alarm_next();
+}
+
+static void alarm_test_cb(lv_event_t *event)
+{
+    (void)event;
+    buddy_alarm_ring_now();
+}
+
+static void close_alarm_page(void)
+{
+    if (s_alarm_page != NULL) {
+        lv_obj_del(s_alarm_page);
+        s_alarm_page = NULL;
+    }
+    s_alarm_switch = s_alarm_hour = s_alarm_minute = s_alarm_days = NULL;
+    s_alarm_next_label = NULL;
+}
+
+static void alarm_page_back_cb(lv_event_t *event)
+{
+    (void)event;
+    close_alarm_page();
+    if (s_alarm_row_value != NULL) {
+        char text[48];
+        describe_alarm(text, sizeof(text));
+        lv_label_set_text(s_alarm_row_value, text);
+    }
+}
+
+static void alarm_row_cb(lv_event_t *event)
+{
+    (void)event;
+    if (s_alarm_page != NULL) {
+        return;
+    }
+    const buddy_alarm_t alarm = buddy_alarm_get();
+
+    lv_obj_t *body = NULL;
+    s_alarm_page = create_page("Alarm", alarm_page_back_cb, &body);
+
+    /* On / off */
+    lv_obj_t *on_row = create_row(body, "Alarm on");
+    s_alarm_switch = lv_switch_create(on_row);
+    lv_obj_align(s_alarm_switch, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_set_style_bg_color(s_alarm_switch, FACE_COLOR_ESPRESSIF_RED,
+                              LV_PART_INDICATOR | LV_STATE_CHECKED);
+    if (alarm.enabled) {
+        lv_obj_add_state(s_alarm_switch, LV_STATE_CHECKED);
+    }
+    lv_obj_add_event_cb(s_alarm_switch, alarm_control_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
+
+    /* Time: two rollers, 24-hour, big enough to flick with a thumb. */
+    static char hours[24 * 3 + 1];
+    static char minutes[60 * 3 + 1];
+    if (hours[0] == '\0') {
+        size_t used = 0;
+        for (int h = 0; h < 24; h++) {
+            used += (size_t)snprintf(hours + used, sizeof(hours) - used, h ? "\n%02d" : "%02d", h);
+        }
+        used = 0;
+        for (int m = 0; m < 60; m++) {
+            used += (size_t)snprintf(minutes + used, sizeof(minutes) - used, m ? "\n%02d" : "%02d", m);
+        }
+    }
+
+    lv_obj_t *time_row = lv_obj_create(body);
+    lv_obj_remove_style_all(time_row);
+    lv_obj_set_size(time_row, lv_pct(100), 108);
+    lv_obj_clear_flag(time_row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(time_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(time_row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(time_row, 8, LV_PART_MAIN);
+
+    s_alarm_hour = lv_roller_create(time_row);
+    lv_roller_set_options(s_alarm_hour, hours, LV_ROLLER_MODE_INFINITE);
+    lv_roller_set_visible_row_count(s_alarm_hour, 3);
+    lv_obj_set_width(s_alarm_hour, 80);
+    lv_obj_set_style_text_font(s_alarm_hour, &lv_font_montserrat_16, LV_PART_MAIN);
+    lv_roller_set_selected(s_alarm_hour, alarm.hour, LV_ANIM_OFF);
+    lv_obj_add_event_cb(s_alarm_hour, alarm_control_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
+
+    lv_obj_t *colon = lv_label_create(time_row);
+    lv_label_set_text(colon, ":");
+    lv_obj_set_style_text_color(colon, FACE_COLOR_TEXT, LV_PART_MAIN);
+    lv_obj_set_style_text_font(colon, &lv_font_montserrat_16, LV_PART_MAIN);
+
+    s_alarm_minute = lv_roller_create(time_row);
+    lv_roller_set_options(s_alarm_minute, minutes, LV_ROLLER_MODE_INFINITE);
+    lv_roller_set_visible_row_count(s_alarm_minute, 3);
+    lv_obj_set_width(s_alarm_minute, 80);
+    lv_obj_set_style_text_font(s_alarm_minute, &lv_font_montserrat_16, LV_PART_MAIN);
+    lv_roller_set_selected(s_alarm_minute, alarm.minute, LV_ANIM_OFF);
+    lv_obj_add_event_cb(s_alarm_minute, alarm_control_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
+
+    /* Which days */
+    lv_obj_t *days_row = create_row(body, "Repeat");
+    s_alarm_days = lv_dropdown_create(days_row);
+    lv_obj_set_width(s_alarm_days, 148);
+    lv_obj_align(s_alarm_days, LV_ALIGN_RIGHT_MID, 0, 0);
+    uint16_t selected = ALARM_DAY_CHOICE_COUNT;
+    for (uint16_t i = 0; i < ALARM_DAY_CHOICE_COUNT; i++) {
+        if (s_alarm_day_choices[i] == alarm.days) {
+            selected = i;
+        }
+    }
+    lv_dropdown_set_options(s_alarm_days, (selected < ALARM_DAY_CHOICE_COUNT)
+                                          ? "Weekdays\nEvery day\nWeekends\nOnce"
+                                          : "Weekdays\nEvery day\nWeekends\nOnce\nCustom");
+    lv_dropdown_set_selected(s_alarm_days, selected);
+    lv_obj_add_event_cb(s_alarm_days, alarm_control_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
+
+    /* What will happen, in words */
+    s_alarm_next_label = lv_label_create(body);
+    lv_label_set_long_mode(s_alarm_next_label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(s_alarm_next_label, lv_pct(100));
+    lv_obj_set_style_text_color(s_alarm_next_label, FACE_COLOR_TEXT_MUTED, LV_PART_MAIN);
+    lv_obj_set_style_pad_left(s_alarm_next_label, 4, LV_PART_MAIN);
+    refresh_alarm_next();
+
+    add_navigation_row(body, "Test the sound", "Ring now", alarm_test_cb);
+}
+
 /**
  * @brief Keep the main page's live values honest.
  *
@@ -1581,6 +1776,11 @@ static void build_main_page(void)
     create_section_heading(body, "SOUND");
     add_slider_row(body, "Volume", 0, 100, settings->speaker_volume, volume_changed_cb);
     add_switch_row(body, "Chimes", settings->chimes_enabled, chimes_toggled_cb);
+    {
+        char alarm_text[48];
+        describe_alarm(alarm_text, sizeof(alarm_text));
+        s_alarm_row_value = add_navigation_row(body, "Alarm", alarm_text, alarm_row_cb);
+    }
 
     /* --- Screen and personality ---------------------------------------- */
     create_section_heading(body, "FACE");
@@ -1945,6 +2145,7 @@ void ui_settings_close(void)
     }
     /* Same reason as the expressions page below: a sibling, not a child. */
     close_readings_page();
+    close_alarm_page();
     /*
      * The expressions page, which used to be left behind entirely.
      *
@@ -1974,6 +2175,7 @@ void ui_settings_close(void)
         s_home_url_row_value = NULL;
         s_requests_row_value = NULL;
         s_about_label = NULL;
+        s_alarm_row_value = NULL;
     }
 
     ESP_LOGI(TAG, "Settings closed");
@@ -1992,5 +2194,6 @@ bool ui_settings_is_open(void)
            (s_text_entry_page != NULL) ||
            (s_examples_page != NULL) ||
            (s_expressions_page != NULL) ||
-           (s_readings_page != NULL);
+           (s_readings_page != NULL) ||
+           (s_alarm_page != NULL);
 }

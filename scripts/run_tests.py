@@ -57,6 +57,7 @@ SOURCES_UNDER_TEST = [
     os.path.join(MAIN_DIR, "core", "buddy_battery_logic.c"),
     os.path.join(MAIN_DIR, "core", "buddy_gestures.c"),
     os.path.join(MAIN_DIR, "core", "buddy_power_logic.c"),
+    os.path.join(MAIN_DIR, "core", "buddy_alarm_logic.c"),
     os.path.join(MAIN_DIR, "voice", "voice_number_words.c"),
     os.path.join(MAIN_DIR, "voice", "voice_speech_parts.c"),
     os.path.join(MAIN_DIR, "voice", "voice_speech_gate.c"),
