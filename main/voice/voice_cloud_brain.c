@@ -147,14 +147,20 @@ static bool active_brain_needs_tls(void)
 /* Availability                                                              */
 /* ------------------------------------------------------------------------ */
 
+/*
+ * Both include the consent check, so nothing that asks "is the brain there?"
+ * can be told yes before the owner has agreed on the consent screen.
+ */
 bool voice_cloud_brain_openai_is_available(void)
 {
-    return buddy_settings_has_cloud_credentials() && net_wifi_is_connected();
+    return buddy_settings_has_upload_consent() &&
+           buddy_settings_has_cloud_credentials() && net_wifi_is_connected();
 }
 
 bool voice_cloud_brain_home_is_available(void)
 {
-    return buddy_settings_has_home_brain() && net_wifi_is_connected();
+    return buddy_settings_has_upload_consent() &&
+           buddy_settings_has_home_brain() && net_wifi_is_connected();
 }
 
 bool voice_cloud_brain_is_available(void)
@@ -166,6 +172,11 @@ bool voice_cloud_brain_is_available(void)
 const char *voice_cloud_brain_explain_unavailability(void)
 {
     const buddy_settings_t *settings = buddy_settings_get();
+
+    if (!buddy_settings_has_upload_consent()) {
+        return "you have not said I may send what you say online yet "
+               "(Settings, Voice, Online brain)";
+    }
 
     if (using_home_brain()) {
         if (!buddy_settings_has_home_brain()) {
@@ -791,6 +802,12 @@ esp_err_t voice_cloud_brain_ask(const uint8_t *wav_data, size_t wav_length)
         return ESP_ERR_INVALID_STATE;
     }
 
+    /* The last line of defence: no agreement, no upload, whoever called. */
+    if (!buddy_settings_has_upload_consent()) {
+        ESP_LOGW(TAG, "Not sending: no upload consent");
+        return ESP_ERR_NOT_ALLOWED;
+    }
+
     cloud_request_t request = {
         .kind = CLOUD_REQUEST_ANSWER_QUESTION,
         .wav_data = wav_data,
@@ -808,6 +825,11 @@ esp_err_t voice_cloud_brain_speak(const char *text)
     if (s_busy) {
         ESP_LOGW(TAG, "Still working, cannot speak right now");
         return ESP_ERR_INVALID_STATE;
+    }
+
+    /* Text, not audio, but it still leaves the box: same rule. */
+    if (!buddy_settings_has_upload_consent()) {
+        return ESP_ERR_NOT_ALLOWED;
     }
 
     /*

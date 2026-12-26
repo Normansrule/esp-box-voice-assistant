@@ -448,6 +448,7 @@ static void handle_listen_timeout(void)
 
         .cloud_ready       = voice_cloud_brain_openai_is_available(),
         .home_ready        = voice_cloud_brain_home_is_available(),
+        .upload_allowed    = buddy_settings_has_upload_consent(),
         .mode              = settings->brain_mode,
 
         .requests_used     = (uint16_t)(settings->requests_per_hour -

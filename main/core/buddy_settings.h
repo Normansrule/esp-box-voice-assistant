@@ -250,6 +250,7 @@ typedef enum {
     BUDDY_PREF_ALARM_HOUR,  /*!< 0-23                                            */
     BUDDY_PREF_ALARM_MINUTE,/*!< 0-59                                            */
     BUDDY_PREF_ALARM_DAYS,  /*!< BUDDY_ALARM_DAY bits, 0 = once                  */
+    BUDDY_PREF_UPLOAD_CONSENT, /*!< BUDDY_UPLOAD_CONSENT_VERSION once agreed, 0 = no */
     BUDDY_PREF_COUNT,
 } buddy_pref_t;
 
@@ -262,6 +263,23 @@ uint8_t buddy_settings_get_pref(buddy_pref_t pref, uint8_t fallback, uint8_t lim
 
 /** @brief Save a preference straight to NVS. */
 esp_err_t buddy_settings_set_pref(buddy_pref_t pref, uint8_t value);
+
+/**
+ * The wording of the consent screen this firmware shows. Bump it when what is
+ * sent, or where, changes: an agreement to an older wording no longer counts,
+ * and the screen is shown again.
+ */
+#define BUDDY_UPLOAD_CONSENT_VERSION 1
+
+/**
+ * @brief Has the owner agreed, on the consent screen, that what they say
+ *        after the wake word may leave the box? Read from NVS each call, so
+ *        withdrawing it takes effect on the very next question.
+ */
+bool buddy_settings_has_upload_consent(void);
+
+/** @brief Record agreement (true) or withdraw it (false). */
+esp_err_t buddy_settings_set_upload_consent(bool agreed);
 
 /** @brief Forget every saved preference (part of a factory reset). */
 void buddy_settings_erase_prefs(void);

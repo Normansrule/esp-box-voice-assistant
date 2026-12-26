@@ -71,6 +71,7 @@ static lv_obj_t *s_examples_page;
 static lv_obj_t *s_expressions_page;
 static lv_obj_t *s_readings_page;
 static lv_obj_t *s_alarm_page;
+static lv_obj_t *s_consent_switch;       /* on the main page */
 static lv_obj_t *s_alarm_row_value;      /* on the main page */
 static lv_obj_t *s_alarm_switch;
 static lv_obj_t *s_alarm_hour;
@@ -427,12 +428,96 @@ static void chimes_toggled_cb(lv_event_t *event)
     buddy_settings_save();
 }
 
+/* --- Consent to send speech off the box ------------------------------- */
+
+/*
+ * The one screen that stands between the microphone and the internet. Shown
+ * the first time anything that would send speech away is switched on, and
+ * from its own switch. Until "I agree" is pressed, voice_router and
+ * voice_cloud_brain refuse to send anything (see buddy_settings_has_upload_consent).
+ *
+ * Every sentence here must stay true of the firmware: if what is sent, or
+ * where, changes, bump BUDDY_UPLOAD_CONSENT_VERSION so the screen is shown again.
+ */
+static const char s_consent_text[] =
+    "After the wake word the buddy records what you say. When it cannot answer "
+    "on the box, that recording is sent to OpenAI (or, in Home AI mode, to the "
+    "computer whose address you typed) to be turned into text and answered. "
+    "Its reply may be sent too, to be spoken.\n\n"
+    "Nothing is sent before the wake word or while the mute switch is on. "
+    "Recordings are held in memory only, never saved to flash. "
+    "What the service receives is covered by its own privacy terms.\n\n"
+    "You can take this back here at any time.";
+
+static void reflect_consent(void)
+{
+    if (s_consent_switch == NULL) {
+        return;
+    }
+    if (buddy_settings_has_upload_consent()) {
+        lv_obj_add_state(s_consent_switch, LV_STATE_CHECKED);
+    } else {
+        lv_obj_clear_state(s_consent_switch, LV_STATE_CHECKED);
+    }
+}
+
+static void consent_answered_cb(lv_event_t *event)
+{
+    lv_obj_t *button_row = lv_event_get_target(event);
+    lv_obj_t *dialog = lv_obj_get_parent(button_row);
+
+    const char *pressed = lv_msgbox_get_active_btn_text(dialog);
+    if (pressed != NULL && strcmp(pressed, "I agree") == 0) {
+        buddy_settings_set_upload_consent(true);
+    }
+    /* "Not now", or anything else: nothing changes, nothing is sent. */
+    reflect_consent();
+    lv_msgbox_close(dialog);
+}
+
+static void ask_for_consent(void)
+{
+    static const char *buttons[] = { "Not now", "I agree", "" };
+
+    lv_obj_t *dialog = lv_msgbox_create(NULL, "Send what you say online?",
+                                        s_consent_text, buttons, false);
+    lv_obj_set_width(dialog, BUDDY_SCREEN_WIDTH - 16);
+    lv_obj_set_height(dialog, BUDDY_SCREEN_HEIGHT - 16);
+    lv_obj_center(dialog);
+    /* The text is longer than the screen: let it scroll above the buttons. */
+    lv_obj_t *content = lv_msgbox_get_content(dialog);
+    if (content != NULL) {
+        lv_obj_set_flex_grow(content, 1);
+        lv_obj_set_scroll_dir(content, LV_DIR_VER);
+    }
+    lv_obj_add_event_cb(lv_msgbox_get_btns(dialog), consent_answered_cb,
+                        LV_EVENT_VALUE_CHANGED, NULL);
+}
+
+static void consent_toggled_cb(lv_event_t *event)
+{
+    lv_obj_t *toggle = lv_event_get_target(event);
+    if (lv_obj_has_state(toggle, LV_STATE_CHECKED)) {
+        /* Not agreed until the button is pressed: show it off meanwhile. */
+        lv_obj_clear_state(toggle, LV_STATE_CHECKED);
+        ask_for_consent();
+    } else {
+        buddy_settings_set_upload_consent(false);   /* withdrawn at once */
+        voice_cloud_brain_reset_conversation();
+    }
+}
+
 static void cloud_toggled_cb(lv_event_t *event)
 {
     lv_obj_t *toggle = lv_event_get_target(event);
-    buddy_settings_get()->cloud_brain_enabled = lv_obj_has_state(toggle, LV_STATE_CHECKED);
+    const bool on = lv_obj_has_state(toggle, LV_STATE_CHECKED);
+    buddy_settings_get()->cloud_brain_enabled = on;
     buddy_settings_save();
     voice_cloud_brain_reset_conversation();
+
+    if (on && !buddy_settings_has_upload_consent()) {
+        ask_for_consent();
+    }
 }
 
 /**
@@ -480,6 +565,10 @@ static void brain_mode_changed_cb(lv_event_t *event)
     voice_cloud_brain_reset_conversation();
 
     ESP_LOGI(TAG, "Brain mode is now %d", (int)settings->brain_mode);
+
+    if (settings->brain_mode != BUDDY_BRAIN_OFFLINE_ONLY && !buddy_settings_has_upload_consent()) {
+        ask_for_consent();
+    }
 }
 
 /**
@@ -1891,6 +1980,16 @@ static void build_main_page(void)
      * three of setting the box up. Everything above this line runs on the chip.
      */
     create_section_heading(body, "ONLINE BRAIN (OPTIONAL)");
+    {
+        /* First, because nothing below it can send a word until it is on. */
+        lv_obj_t *consent_row = create_row(body, "Send speech online");
+        s_consent_switch = lv_switch_create(consent_row);
+        lv_obj_align(s_consent_switch, LV_ALIGN_RIGHT_MID, 0, 0);
+        lv_obj_set_style_bg_color(s_consent_switch, FACE_COLOR_ESPRESSIF_RED,
+                                  LV_PART_INDICATOR | LV_STATE_CHECKED);
+        reflect_consent();
+        lv_obj_add_event_cb(s_consent_switch, consent_toggled_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    }
     add_switch_row(body, "Answer any question", settings->cloud_brain_enabled,
                    cloud_toggled_cb);
 
@@ -2176,6 +2275,7 @@ void ui_settings_close(void)
         s_requests_row_value = NULL;
         s_about_label = NULL;
         s_alarm_row_value = NULL;
+        s_consent_switch = NULL;
     }
 
     ESP_LOGI(TAG, "Settings closed");
