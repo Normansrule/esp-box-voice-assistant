@@ -26,6 +26,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 
+#include "buddy_alarm.h"
 #include "buddy_config.h"
 #include "buddy_selftest.h"
 #include "buddy_settings.h"
@@ -36,6 +37,7 @@
 #include "hw_imu.h"
 #include "hw_sensors.h"
 #include "hw_speaker.h"
+#include "net_time.h"
 #include "net_wifi.h"
 #include "ui_screen_face.h"
 #include "voice_assistant.h"
@@ -461,6 +463,45 @@ static void command_timer(const char *argument)
     end_reply();
 }
 
+/*
+ * alarm                         show it
+ * alarm 7:30 [weekdays|weekends|daily|once]   set and switch on (24-hour)
+ * alarm on | alarm off          switch it
+ * alarm ring                    ring now, to test the sound
+ * alarm stop                    stop ringing
+ *
+ * UNTESTED ON DEVICE.
+ */
+static void command_alarm(const char *argument)
+{
+    if (argument != NULL && strcasecmp(argument, "ring") == 0) {
+        buddy_alarm_ring_now();
+    } else if (argument != NULL && strcasecmp(argument, "stop") == 0) {
+        buddy_alarm_stop();
+    } else if (argument != NULL && argument[0] != '\0') {
+        buddy_alarm_t alarm = buddy_alarm_get();
+        if (!buddy_alarm_parse(argument, &alarm) || buddy_alarm_set(&alarm) != ESP_OK) {
+            reply_error("alarm", "usage: alarm HH:MM [weekdays|weekends|daily|once] | on | off | ring | stop");
+            return;
+        }
+    }
+
+    const buddy_alarm_t alarm = buddy_alarm_get();
+    char days[32], wait[24];
+    buddy_alarm_describe_days(alarm.days, days, sizeof(days));
+    const int32_t minutes = buddy_alarm_minutes_until_next();
+    buddy_alarm_describe_wait(minutes, wait, sizeof(wait));
+
+    begin_reply("alarm", true);
+    printf(",\"enabled\":%s,\"time\":\"%02u:%02u\",\"days\":",
+           alarm.enabled ? "true" : "false", (unsigned)alarm.hour, (unsigned)alarm.minute);
+    print_json_string(days);
+    printf(",\"clock_set\":%s,\"next\":", net_time_is_synchronised() ? "true" : "false");
+    print_json_string(wait);
+    printf(",\"ringing\":%s", buddy_alarm_is_ringing() ? "true" : "false");
+    end_reply();
+}
+
 static void command_reboot(const char *argument)
 {
     (void)argument;
@@ -489,6 +530,7 @@ static const console_command_t s_commands[] = {
     { "volume",     command_volume,     "volume <0-100>" },
     { "brightness", command_brightness, "brightness <10-100>" },
     { "timer",      command_timer,      "timer <minutes> | timer cancel" },
+    { "alarm",      command_alarm,      "alarm [HH:MM [weekdays|weekends|daily|once] | on | off | ring | stop]" },
     { "motion",     command_motion,     "motion [stream [n] | stop | zero]" },
     { "battery",    command_battery,    "battery" },
     { "reboot",     command_reboot,     "reboot" },

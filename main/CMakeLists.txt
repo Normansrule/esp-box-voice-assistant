@@ -22,6 +22,8 @@ idf_component_register(
         "core/buddy_battery_logic.c"
         "core/buddy_power_logic.c"
         "core/buddy_power.c"
+        "core/buddy_alarm_logic.c"
+        "core/buddy_alarm.c"
 
         # Talking to the hardware
         "hardware/hw_display.c"

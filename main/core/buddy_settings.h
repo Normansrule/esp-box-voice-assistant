@@ -246,6 +246,10 @@ typedef enum {
     BUDDY_PREF_THEME = 0,   /*!< face_theme_id_t: 0 Paper (day), 1 Ember (night) */
     BUDDY_PREF_GAZE,        /*!< 1 = eyes follow tilt, 0 = eyes stay centred     */
     BUDDY_PREF_DIM,         /*!< buddy_dim_profile_t: 0 off, 1 normal, 2 saver   */
+    BUDDY_PREF_ALARM_ON,    /*!< 1 = alarm armed                                 */
+    BUDDY_PREF_ALARM_HOUR,  /*!< 0-23                                            */
+    BUDDY_PREF_ALARM_MINUTE,/*!< 0-59                                            */
+    BUDDY_PREF_ALARM_DAYS,  /*!< BUDDY_ALARM_DAY bits, 0 = once                  */
     BUDDY_PREF_COUNT,
 } buddy_pref_t;
 

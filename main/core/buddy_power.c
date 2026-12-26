@@ -14,6 +14,7 @@
 #include "esp_timer.h"
 #include "lvgl.h"
 
+#include "buddy_alarm.h"
 #include "buddy_settings.h"
 #include "hw_display.h"
 #include "hw_speaker.h"
@@ -72,6 +73,10 @@ static void power_tick_cb(lv_timer_t *timer)
     }
 
     const uint32_t since_touch_ms = lv_disp_get_inactive_time(NULL);
+
+    /* This tick already reads LVGL's touch idle time, so it is the one place
+     * that can tell the alarm about a tap anywhere on the screen. */
+    buddy_alarm_note_touch_idle(since_touch_ms);
     const int64_t since_other_us = esp_timer_get_time() - s_last_activity_us;
     const uint32_t since_other_ms = (since_other_us <= 0) ? 0u
                                   : (since_other_us / 1000 > UINT32_MAX) ? UINT32_MAX
