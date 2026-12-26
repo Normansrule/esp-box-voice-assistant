@@ -788,6 +788,7 @@ static const char *const s_pref_keys[BUDDY_PREF_COUNT] = {
     [BUDDY_PREF_ALARM_HOUR]   = "alarm_h",
     [BUDDY_PREF_ALARM_MINUTE] = "alarm_m",
     [BUDDY_PREF_ALARM_DAYS]   = "alarm_d",
+    [BUDDY_PREF_UPLOAD_CONSENT] = "consent",
 };
 
 uint8_t buddy_settings_get_pref(buddy_pref_t pref, uint8_t fallback, uint8_t limit)
@@ -849,4 +850,17 @@ void buddy_settings_erase_prefs(void)
     }
     nvs_commit(nvs);
     nvs_close(nvs);
+}
+
+bool buddy_settings_has_upload_consent(void)
+{
+    return buddy_settings_get_pref(BUDDY_PREF_UPLOAD_CONSENT, 0, 255) ==
+           BUDDY_UPLOAD_CONSENT_VERSION;
+}
+
+esp_err_t buddy_settings_set_upload_consent(bool agreed)
+{
+    ESP_LOGI(TAG, "Upload consent %s", agreed ? "given" : "withdrawn");
+    return buddy_settings_set_pref(BUDDY_PREF_UPLOAD_CONSENT,
+                                   agreed ? BUDDY_UPLOAD_CONSENT_VERSION : 0);
 }

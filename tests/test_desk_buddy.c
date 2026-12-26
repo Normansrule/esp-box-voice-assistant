@@ -1268,6 +1268,7 @@ static voice_route_inputs_t a_good_question(void)
         .speech_seconds    = 1.4f,
         .peak_amplitude    = 7000,
         .cloud_ready       = true,
+        .upload_allowed    = true,
         .mode              = BUDDY_BRAIN_SMART,
         .requests_used     = 0,
         .requests_allowed  = 30,
@@ -1291,6 +1292,46 @@ TEST(a_recognised_phrase_is_never_sent_to_the_cloud)
         CHECK_MSG(voice_router_decide(&inputs, NULL) == VOICE_ROUTE_ANSWER_OFFLINE,
                   "mode %d sent a confident phrase match to the cloud", mode);
     }
+}
+
+TEST(nothing_is_sent_online_without_consent_in_any_mode)
+{
+    voice_route_inputs_t inputs = a_good_question();
+    inputs.upload_allowed = false;
+
+    /*
+     * The consent screen is a promise: until "I agree" is pressed no mode,
+     * however it is configured, may route a recording to OpenAI or the home
+     * brain.
+     */
+    for (int mode = 0; mode < BUDDY_BRAIN_MODE_COUNT; mode++) {
+        inputs.mode = (buddy_brain_mode_t)mode;
+        const voice_route_t route = voice_router_decide(&inputs, NULL);
+        CHECK_MSG(route != VOICE_ROUTE_ASK_CLOUD && route != VOICE_ROUTE_ASK_HOME,
+                  "mode %d sent speech online without consent", mode);
+    }
+}
+
+TEST(always_ask_without_consent_says_why)
+{
+    voice_route_inputs_t inputs = a_good_question();
+    inputs.upload_allowed = false;
+    inputs.mode = BUDDY_BRAIN_ALWAYS_ASK;
+
+    const char *reason = NULL;
+    CHECK(voice_router_decide(&inputs, &reason) == VOICE_ROUTE_DECLINE_NO_CLOUD);
+    CHECK(reason != NULL && strstr(reason, "online") != NULL);
+
+    /* Smart and Home AI quietly answer from the chip instead. */
+    inputs.mode = BUDDY_BRAIN_SMART;
+    CHECK(voice_router_decide(&inputs, NULL) == VOICE_ROUTE_ANSWER_OFFLINE);
+    inputs.mode = BUDDY_BRAIN_HOME_AI;
+    CHECK(voice_router_decide(&inputs, NULL) == VOICE_ROUTE_ANSWER_OFFLINE);
+
+    /* And consent alone is enough to restore the normal route. */
+    inputs.upload_allowed = true;
+    inputs.mode = BUDDY_BRAIN_SMART;
+    CHECK(voice_router_decide(&inputs, NULL) == VOICE_ROUTE_ASK_CLOUD);
 }
 
 TEST(silence_never_reaches_the_cloud_in_any_mode)
@@ -4024,6 +4065,8 @@ int main(void)
 
     printf("\nDeciding who answers\n");
     run_a_recognised_phrase_is_never_sent_to_the_cloud();
+    run_nothing_is_sent_online_without_consent_in_any_mode();
+    run_always_ask_without_consent_says_why();
     run_silence_never_reaches_the_cloud_in_any_mode();
     run_a_quiet_speaker_is_still_answered_offline();
     run_only_an_inaudible_recording_is_ever_ignored();

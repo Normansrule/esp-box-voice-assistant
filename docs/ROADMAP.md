@@ -18,7 +18,7 @@ Nothing moves to "verified on device" without serial logs or measurements commit
 | 4 Portable UX | Double-tap, sensitivity settings, false-trigger tuning from logs | PLANNED |
 | 3 Offline voice | Alarm at a clock time (touch + console; rings with existing time clips; needs Wi-Fi clock) | IN FIRMWARE, VERIFIED IN TEST, UNTESTED ON DEVICE |
 | 4 Portable UX | Developer screen (Settings → Live readings): heap/PSRAM, audio faults, recognition counts, reset reason, IMU ID/axes, battery, backlight; UNKNOWN when unavailable | IN FIRMWARE, VERIFIED IN TEST, UNTESTED ON DEVICE |
-| 5 Optional AI | Consent screen before any audio leaves the device; visible cloud indicator | PLANNED |
+| 5 Optional AI | Consent screen before any audio leaves the device (Settings → Online brain → Send speech online; router, availability check and transport all refuse without it) | IN FIRMWARE, VERIFIED IN TEST (router), UNTESTED ON DEVICE |
 | 5 Optional AI | Move from a device-held OpenAI key to a user-owned backend so no service secret lives in flash | PLANNED |
 | 6 Release | CI: firmware build, host tests, data/site freshness, Pages | in `.github/workflows/` |
 

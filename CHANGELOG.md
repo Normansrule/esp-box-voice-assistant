@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased · Ask before sending speech online
+
+- **Nothing you say leaves the box until you agree.** The first time you switch on *Answer any question* or pick a mode that would use the internet (*Only when stuck*, *Always*, *Home AI*), a screen says what is sent (the recording after the wake word, and the reply to be spoken), where (OpenAI, or the home computer you typed in), that nothing is sent before the wake word or while muted, and that recordings stay in memory only. *Not now* leaves everything on the box; *I agree* allows it.
+- **Settings → Online brain → Send speech online** shows whether you agreed. Switch it off to take it back at once; switch it on to read the screen again. Factory reset forgets it.
+- Enforced in three places so one bug cannot leak audio: the router never picks an online route without consent (Always ask says why instead), the online brain reports itself unavailable, and the upload functions refuse with `ESP_ERR_NOT_ALLOWED`.
+- **Upgrading:** a box that already used the online brain will answer offline until you agree once. That is on purpose.
+- Saved as the one-byte NVS pref `consent`, holding the version of the wording agreed to; changing what is sent bumps `BUDDY_UPLOAD_CONSENT_VERSION` and asks again.
+- Host tests: no mode routes online without consent; Always ask explains the decline.
+- **Untested on device.**
+
 ## Unreleased · Alarm clock
 
 - **Settings → Sound → Alarm**: set a time on two thumb-sized rollers (24-hour), pick *Weekdays*, *Every day*, *Weekends* or *Once*, and switch it on. The page says when it will ring next ("Rings in 7 h 05 min"), or that it is waiting for the clock. *Test the sound* rings it straight away.

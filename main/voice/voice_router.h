@@ -104,6 +104,14 @@ typedef struct {
      */
     bool  home_ready;
 
+    /**
+     * Has the owner agreed, on the consent screen, that what they say after
+     * the wake word may be sent off the box (to OpenAI or to their home
+     * brain)? False means no question goes anywhere, in every mode. It is a
+     * positive flag on purpose: forgetting to set it fails closed.
+     */
+    bool  upload_allowed;
+
     /** How the owner wants this box to behave. */
     buddy_brain_mode_t mode;
 

@@ -76,6 +76,23 @@ voice_route_t voice_router_decide(const voice_route_inputs_t *inputs, const char
         return VOICE_ROUTE_ANSWER_OFFLINE;
     }
 
+    if (!inputs->upload_allowed) {
+        /*
+         * Nobody has agreed to their voice leaving the box, so it does not,
+         * whatever the mode, the key or the Wi-Fi say. Always ask explains
+         * why it cannot do what it was set up to do; the others answer from
+         * the chip, which is what they do whenever the cloud is unavailable.
+         */
+        if (inputs->mode == BUDDY_BRAIN_ALWAYS_ASK) {
+            if (reason != NULL) {
+                *reason = "you have not said I may send what you say online yet. "
+                          "That is in my settings";
+            }
+            return VOICE_ROUTE_DECLINE_NO_CLOUD;
+        }
+        return VOICE_ROUTE_ANSWER_OFFLINE;
+    }
+
     if (inputs->mode == BUDDY_BRAIN_HOME_AI) {
         /*
          * The home brain is a computer somebody may simply have switched off
